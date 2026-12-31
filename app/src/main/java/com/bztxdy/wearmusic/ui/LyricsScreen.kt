@@ -167,25 +167,21 @@ fun LyricsScreen(
     } else {
         -1
     }
-    // 当前这一组（同时间戳的多行，如中文行+英文行）逐行分配涂色时间窗：先涂完第一行，再涂第二行
-    val groupTiming = remember(currentTimeMs, lyrics) {
+    // 当前这一组（同时间戳的多行，如中文行+英文行）：只有演唱语言那一行（主行）参与逐字涂色，
+    // 翻译行静态显示；主行从本句开口一直涂到下一句开口，下一句主行接上——逐句一行一行地涂
+    val groupPlan = remember(currentTimeMs, lyrics, playerState.title) {
         if (currentTimeMs == null) {
             null
         } else {
             val group = allLines.filter { it.timeMs == currentTimeMs }
             val nextDistinct = allLines.firstOrNull { it.timeMs != null && it.timeMs > currentTimeMs }?.timeMs
-            KaraokeTiming.groupTiming(group, nextDistinct)
+            KaraokeTiming.planGroup(group, nextDistinct, playerState.title)
         }
     }
 
-    // 同一时间戳的多行（中英双语）也是一行一行涂：算出此刻正在涂的那一行（组内下标），只有它是「当前句」
-    val activeLineIndex = if (currentGroupFirstIndex >= 0 && groupTiming != null) {
-        val idxInGroup = KaraokeTiming.activeLineIndex(
-            windows = groupTiming.lineWindows.orEmpty(),
-            positionMs = estimatedPosMs,
-            offsetMs = offsetMs,
-        )
-        if (idxInGroup >= 0) currentGroupFirstIndex + idxInGroup else currentGroupFirstIndex
+    // 当前正在逐字涂色的主行下标（同一时间戳的翻译行不参与涂色）
+    val activeLineIndex = if (currentGroupFirstIndex >= 0 && groupPlan != null) {
+        currentGroupFirstIndex + groupPlan.primaryIndex
     } else {
         -1
     }
@@ -404,18 +400,21 @@ fun LyricsScreen(
                         items(count = lines.size, key = { "line-$it" }) { index ->
                             val line = lines[index]
                             val lineTime = line.timeMs
-                            // 严格一行一行：只有正在涂的那一行是「当前句」（放大 + 涂色），同组另一行排队等它涂完
+                            // 逐句一行一行：只有演唱语言的主行是「当前句」（放大 + 涂色），同时间戳的翻译行只是静态译文
                             val isCurrentLine = synced && activeLineIndex >= 0 && index == activeLineIndex
-                            val isPastLine = synced && activeLineIndex >= 0 && index < activeLineIndex
+                            val isTranslationLine = synced && currentTimeMs != null &&
+                                lineTime == currentTimeMs && !isCurrentLine
+                            val isPastLine = synced && currentTimeMs != null && lineTime != null && lineTime < currentTimeMs
                             LyricLineItem(
                                 text = line.text,
                                 clickable = synced && lineTime != null,
                                 isCurrent = isCurrentLine,
                                 isPast = isPastLine,
+                                isTranslation = isTranslationLine,
                                 selected = alignMode && index == selectedIndex,
                                 aligning = alignMode,
-                                karaokeWindow = if (isCurrentLine && currentGroupFirstIndex >= 0) {
-                                    groupTiming?.lineWindows?.getOrNull(index - currentGroupFirstIndex)
+                                karaokeWindow = if (isCurrentLine && groupPlan != null) {
+                                    groupPlan.startMs to groupPlan.endMs
                                 } else {
                                     null
                                 },
@@ -798,6 +797,7 @@ private fun LyricLineItem(
     clickable: Boolean,
     isCurrent: Boolean,
     isPast: Boolean,
+    isTranslation: Boolean,
     selected: Boolean,
     aligning: Boolean,
     karaokeWindow: Pair<Long, Long>?,
@@ -817,6 +817,7 @@ private fun LyricLineItem(
         selected -> Tertiary
         active -> Color.Transparent // 当前句用双层文本绘制
         aligning -> Color.White.copy(alpha = 0.72f)
+        isTranslation -> Color.White.copy(alpha = 0.55f) // 同时间戳的翻译行：静态译文
         isPast -> Color.White.copy(alpha = 0.26f)
         else -> Color.White.copy(alpha = 0.46f)
     }
