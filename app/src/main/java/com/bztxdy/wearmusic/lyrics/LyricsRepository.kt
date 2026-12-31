@@ -61,34 +61,57 @@ class LyricsRepository(context: Context) {
 
     suspend fun loadLyrics(song: Song, forceRefresh: Boolean = false): LyricsLoadResult? =
         withContext(Dispatchers.IO) {
-            // 1) 本地歌词（可能匹配到多个文件）
+            // 本地 lyrics 目录：匹配上的在前（score > 0，降序），没匹配上的也在，供「换版本」手动选
             val local = findLocalCandidates(song)
-            if (local.isNotEmpty()) {
-                candidatesBySong[song.id] = local
-                return@withContext LyricsLoadResult(local.first(), local)
+            val matched = local.filter { it.score > 0 }
+            val others = local.filter { it.score <= 0 }
+            val embedded = readEmbedded(song)?.let {
+                LyricsCandidate(KEY_EMBEDDED, LyricsSource.EMBEDDED, "音频内嵌歌词", it, score = 0)
             }
-            // 2) 音频内嵌歌词
-            readEmbedded(song)?.let { lyrics ->
-                val only = LyricsCandidate(KEY_EMBEDDED, LyricsSource.EMBEDDED, "音频内嵌歌词", lyrics, Int.MAX_VALUE)
-                candidatesBySong[song.id] = listOf(only)
-                return@withContext LyricsLoadResult(only, listOf(only))
+
+            // 1) 有自己匹配上的本地歌词：立刻用本地（永远默认本地），网络候选稍后由 addOnlineCandidates 补进版本列表
+            if (matched.isNotEmpty()) {
+                val list = (matched + listOfNotNull(embedded) + others).distinctBy { it.key }
+                candidatesBySong[song.id] = list
+                return@withContext LyricsLoadResult(matched.first(), list)
             }
-            // 3) 上次选定的版本缓存（离线可用）
+            // 2) 没有匹配上的本地文件：离线先用上次选定的版本缓存
             if (!forceRefresh) {
                 readChosen(song)?.let { chosen ->
-                    candidatesBySong[song.id] = listOf(chosen)
-                    return@withContext LyricsLoadResult(chosen, listOf(chosen))
+                    val list = (listOf(chosen) + listOfNotNull(embedded) + others).distinctBy { it.key }
+                    candidatesBySong[song.id] = list
+                    return@withContext LyricsLoadResult(chosen, list)
                 }
             }
-            // 4) 在线识别：列出所有可信候选
-            val online = fetchOnlineCandidates(song)
-            if (online.isEmpty()) return@withContext null
-            candidatesBySong[song.id] = online
+            // 3) 在线识别（内嵌歌词优先于网络）；已经有内嵌/本地其他文件可看时，网络失败不影响显示
+            val online = try {
+                fetchOnlineCandidates(song)
+            } catch (e: IOException) {
+                if (embedded == null && others.isEmpty()) throw e
+                emptyList()
+            }
+            val primary = listOfNotNull(embedded) + online
+            val list = (primary + others).distinctBy { it.key }
+            if (list.isEmpty()) return@withContext null
+            candidatesBySong[song.id] = list
             val savedKey = choiceStore.getString(choiceKey(song), null)
-            val selected = online.firstOrNull { it.key == savedKey } ?: online.first()
+            val selected = list.firstOrNull { it.key == savedKey } ?: primary.firstOrNull() ?: list.first()
             saveChosen(song, selected)
-            LyricsLoadResult(selected, online)
+            LyricsLoadResult(selected, list)
         }
+
+    /**
+     * 后台补充在线候选：本地歌词/内嵌歌词已经先显示后，把 LRCLIB / 网易云的候选追加到版本列表末尾。
+     * 不会改变当前正在使用的版本；全部失败时返回 null。
+     */
+    suspend fun addOnlineCandidates(song: Song): List<LyricsCandidate>? = withContext(Dispatchers.IO) {
+        val existing = candidatesBySong[song.id] ?: return@withContext null
+        val online = runCatching { fetchOnlineCandidates(song) }.getOrNull() ?: return@withContext null
+        if (online.isEmpty()) return@withContext null
+        val merged = (existing + online).distinctBy { it.key }
+        candidatesBySong[song.id] = merged
+        merged
+    }
 
     /** 用户选择了另一个歌词版本：记住选择并写入缓存。 */
     suspend fun selectCandidate(song: Song, key: String): LyricsLoadResult? = withContext(Dispatchers.IO) {
@@ -101,24 +124,34 @@ class LyricsRepository(context: Context) {
 
     // ---------------- 1) 本地 lyrics 目录 ----------------
 
+    /**
+     * 扫描本地歌词目录：先列文件名能匹配上当前歌曲的（同名 / 歌手-歌名 / 歌名，按匹配分降序），
+     * 再把没匹配上的文件也列出来（score = 0，排在最后），保证「你自己的本地歌词」总能出现在版本列表里手动选择。
+     */
     private fun findLocalCandidates(song: Song): List<LyricsCandidate> {
         val seen = mutableSetOf<String>()
-        val out = mutableListOf<LyricsCandidate>()
+        val matched = mutableListOf<LyricsCandidate>()
+        val others = mutableListOf<LyricsCandidate>()
         for (dir in searchDirs) {
             val files = dir.listFiles { file -> file.isFile && isLyricsFile(file) } ?: continue
-            val matched = files
-                .map { it.name to LyricsMatcher.score(it.name, song.title, song.artist, song.fileName) }
-                .filter { it.second > 0 }
-                .sortedByDescending { it.second }
-            for ((name, score) in matched) {
-                if (!seen.add(name)) continue
-                val bytes = runCatching { File(dir, name).readBytes() }.getOrNull() ?: continue
+            for (file in files.sortedBy { it.name }) {
+                if (!seen.add(file.name)) continue
+                val score = LyricsMatcher.score(file.name, song.title, song.artist, song.fileName)
+                val bytes = runCatching { file.readBytes() }.getOrNull() ?: continue
                 val lyrics = LrcParser.parse(LyricsText.decode(bytes), LyricsSource.LOCAL_FILE) ?: continue
-                out += LyricsCandidate("local:$name", LyricsSource.LOCAL_FILE, "本地 · $name", lyrics, score)
-                if (out.size >= MAX_LOCAL_VERSIONS) return out
+                val label = if (score > 0) "本地 · ${file.name}" else "本地(未匹配) · ${file.name}"
+                val cand = LyricsCandidate(
+                    key = "local:${file.name}",
+                    source = LyricsSource.LOCAL_FILE,
+                    label = label,
+                    lyrics = lyrics,
+                    score = score.coerceAtLeast(0),
+                )
+                if (score > 0) matched += cand else others += cand
             }
         }
-        return out
+        return matched.sortedByDescending { it.score }.take(MAX_LOCAL_MATCHED) +
+            others.sortedBy { it.key }.take(MAX_LOCAL_OTHERS)
     }
 
     private fun isLyricsFile(file: File): Boolean {
@@ -358,11 +391,12 @@ class LyricsRepository(context: Context) {
         const val LRCLIB_BASE = "https://lrclib.net"
         const val NETEASE_BASE = "https://music.163.com"
         const val KEY_EMBEDDED = "embedded"
-        const val USER_AGENT = "WearMusic/1.8.0 (https://github.com/bztxdy666/wearmusic)"
+        const val USER_AGENT = "WearMusic/1.9.0 (https://github.com/bztxdy666/wearmusic)"
         const val CONNECT_TIMEOUT_MS = 6_000
         const val READ_TIMEOUT_MS = 8_000
         const val MAX_VERSIONS = 6
-        const val MAX_LOCAL_VERSIONS = 3
+        const val MAX_LOCAL_MATCHED = 4
+        const val MAX_LOCAL_OTHERS = 6
         const val NETEASE_MAX_FETCH = 3
     }
 }

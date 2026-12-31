@@ -22,6 +22,7 @@ import com.bztxdy.wearmusic.playback.SleepTimer
 import com.bztxdy.wearmusic.playback.SleepTimerStore
 import com.bztxdy.wearmusic.playback.VolumeMath
 import com.bztxdy.wearmusic.playback.VolumeUiState
+import com.bztxdy.wearmusic.data.LyricsSource
 import com.bztxdy.wearmusic.data.LyricsVersion
 import com.bztxdy.wearmusic.ui.LyricsUiState
 import kotlinx.coroutines.Job
@@ -68,6 +69,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private var lyricsRequestKey: String? = null
     private var lyricsOffsetKey: String? = null
     private var lyricsVersionKey: String = ""
+    private var lyricsEnrichJob: Job? = null
 
     private val _songs = MutableStateFlow<List<Song>>(emptyList())
     val songs: StateFlow<List<Song>> = _songs.asStateFlow()
@@ -201,6 +203,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         val song = currentSong(st, mediaId) ?: return
         lyricsRequestKey = requestKey
         lyricsJob?.cancel()
+        lyricsEnrichJob?.cancel()
         lyricsJob = viewModelScope.launch {
             _lyricsState.value = LyricsUiState.Loading
             val result = runCatching { lyricsRepository.loadLyrics(song, forceRefresh) }
@@ -211,6 +214,22 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 )
                 loaded == null -> LyricsUiState.NotFound("没有找到这首歌的歌词")
                 else -> applyLyricsLoaded(mediaId, loaded, useLegacyOffsetFallback = true)
+            }
+            // 本地歌词/内嵌歌词先显示，随后后台把网络候选补进「换版本」列表（不改变当前选中的版本）
+            if (loaded != null && loaded.candidates.none { it.source == LyricsSource.LRCLIB || it.source == LyricsSource.NETEASE }) {
+                lyricsEnrichJob = viewModelScope.launch {
+                    val merged = runCatching { lyricsRepository.addOnlineCandidates(song) }.getOrNull()
+                        ?: return@launch
+                    val current = _lyricsState.value
+                    if (connection.state.value.currentMediaId == mediaId &&
+                        current is LyricsUiState.Loaded &&
+                        current.selectedKey == loaded.selected.key
+                    ) {
+                        _lyricsState.value = current.copy(
+                            versions = merged.map { LyricsVersion(it.key, it.label) },
+                        )
+                    }
+                }
             }
             // 记住已完成，避免回到歌词页时重复读取（用户仍可点「重新读取」）
             lyricsRequestKey = "$mediaId|false"

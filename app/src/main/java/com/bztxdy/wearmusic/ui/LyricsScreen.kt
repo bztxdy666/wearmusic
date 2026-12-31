@@ -135,20 +135,16 @@ fun LyricsScreen(
     } else {
         -1
     }
-    val fillEndMs = if (currentTimeMs != null) {
-        val group = allLines.filter { it.timeMs == currentTimeMs }
-        val nextDistinct = allLines.firstOrNull { it.timeMs != null && it.timeMs > currentTimeMs }?.timeMs
-        KaraokeTiming.fillEndMs(group, nextDistinct)
-    } else {
-        0L
+    // 当前这一组（同时间戳的多行，如中文行+英文行）逐行分配涂色时间窗：先涂完第一行，再涂第二行
+    val groupTiming = remember(currentTimeMs, lyrics) {
+        if (currentTimeMs == null) {
+            null
+        } else {
+            val group = allLines.filter { it.timeMs == currentTimeMs }
+            val nextDistinct = allLines.firstOrNull { it.timeMs != null && it.timeMs > currentTimeMs }?.timeMs
+            KaraokeTiming.groupTiming(group, nextDistinct)
+        }
     }
-    val karaokeProgress = rememberKaraokeProgress(
-        active = currentTimeMs != null && !alignMode,
-        startMs = currentTimeMs ?: 0L,
-        endMs = fillEndMs,
-        playerState = playerState,
-        offsetMs = offsetMs,
-    )
 
     // 切歌/切歌词版本/歌词变了：退出对齐模式并清空选中
     LaunchedEffect(lyrics) {
@@ -337,6 +333,11 @@ fun LyricsScreen(
                             val lineTime = line.timeMs
                             val isCurrentLine = synced && currentTimeMs != null && lineTime == currentTimeMs
                             val isPastLine = synced && currentTimeMs != null && lineTime != null && lineTime < currentTimeMs
+                            val inGroupIndex = if (isCurrentLine && currentGroupFirstIndex >= 0) {
+                                index - currentGroupFirstIndex
+                            } else {
+                                -1
+                            }
                             LyricLineItem(
                                 text = line.text,
                                 clickable = synced && lineTime != null,
@@ -344,7 +345,9 @@ fun LyricsScreen(
                                 isPast = isPastLine,
                                 selected = alignMode && index == selectedIndex,
                                 aligning = alignMode,
-                                karaokeProgress = if (isCurrentLine) karaokeProgress else 0f,
+                                karaokeWindow = groupTiming?.lineWindows?.getOrNull(inGroupIndex),
+                                playerState = playerState,
+                                offsetMs = offsetMs,
                                 onClick = {
                                     if (alignMode) {
                                         if (lineTime != null) {
@@ -692,10 +695,19 @@ private fun LyricLineItem(
     isPast: Boolean,
     selected: Boolean,
     aligning: Boolean,
-    karaokeProgress: Float,
+    karaokeWindow: Pair<Long, Long>?,
+    playerState: PlayerUiState,
+    offsetMs: Long,
     onClick: () -> Unit,
 ) {
     val active = isCurrent
+    val karaokeProgress = rememberKaraokeProgress(
+        active = active && !aligning && karaokeWindow != null,
+        startMs = karaokeWindow?.first ?: 0L,
+        endMs = karaokeWindow?.second ?: 0L,
+        playerState = playerState,
+        offsetMs = offsetMs,
+    )
     val color = when {
         selected -> Tertiary
         active -> Color.Transparent // 当前句用双层文本绘制
