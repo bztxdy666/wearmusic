@@ -38,9 +38,9 @@ import com.bztxdy.wearmusic.data.Song
 import com.bztxdy.wearmusic.playback.PlayerUiState
 import com.bztxdy.wearmusic.ui.components.AlbumArt
 import com.bztxdy.wearmusic.ui.components.PillButton
-import com.bztxdy.wearmusic.ui.theme.Mint
+import com.bztxdy.wearmusic.ui.theme.Primary
 import com.bztxdy.wearmusic.ui.theme.Muted
-import com.bztxdy.wearmusic.ui.theme.OnMint
+import com.bztxdy.wearmusic.ui.theme.OnPrimary
 import com.bztxdy.wearmusic.ui.theme.Panel
 
 /**
@@ -140,7 +140,7 @@ fun SongListScreen(
                         onClick = onRefresh,
                         enabled = !loading,
                         containerColor = Panel,
-                        contentColor = Mint,
+                        contentColor = Primary,
                     )
                 }
             }
@@ -158,7 +158,7 @@ private fun NowPlayingChip(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(50))
-            .background(Mint)
+            .background(Primary)
             .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -166,14 +166,14 @@ private fun NowPlayingChip(
         Icon(
             imageVector = if (isPlaying) Icons.Rounded.GraphicEq else Icons.Rounded.PlayArrow,
             contentDescription = "打开播放页",
-            tint = OnMint,
+            tint = OnPrimary,
             modifier = Modifier.size(18.dp),
         )
         Spacer(Modifier.width(8.dp))
         Text(
             text = title,
             style = MaterialTheme.typography.labelMedium,
-            color = OnMint,
+            color = OnPrimary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -192,7 +192,7 @@ private fun SongItem(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(26.dp))
-            .background(if (isCurrent) Mint.copy(alpha = 0.20f) else Panel)
+            .background(if (isCurrent) Primary.copy(alpha = 0.20f) else Panel)
             .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -203,7 +203,7 @@ private fun SongItem(
             Text(
                 text = song.title,
                 style = MaterialTheme.typography.bodyMedium,
-                color = if (isCurrent) Mint else Color.White,
+                color = if (isCurrent) Primary else Color.White,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -220,7 +220,7 @@ private fun SongItem(
             Icon(
                 imageVector = if (isPlaying) Icons.Rounded.GraphicEq else Icons.Rounded.Pause,
                 contentDescription = if (isPlaying) "正在播放" else "已暂停",
-                tint = Mint,
+                tint = Primary,
                 modifier = Modifier.size(18.dp),
             )
         }
@@ -259,8 +259,8 @@ private fun EmptyMusicHint(onRefresh: () -> Unit) {
         PillButton(
             text = "重新扫描",
             onClick = onRefresh,
-            containerColor = Mint,
-            contentColor = OnMint,
+            containerColor = Primary,
+            contentColor = OnPrimary,
         )
     }
 }

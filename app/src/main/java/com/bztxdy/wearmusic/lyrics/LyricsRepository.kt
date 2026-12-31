@@ -181,7 +181,7 @@ class LyricsRepository(context: Context) {
 
     private companion object {
         const val BASE_URL = "https://lrclib.net"
-        const val USER_AGENT = "WearMusic/1.2.0 (https://github.com/bztxdy666/wearmusic)"
+        const val USER_AGENT = "WearMusic/1.3.0 (https://github.com/bztxdy666/wearmusic)"
         const val CONNECT_TIMEOUT_MS = 6_000
         const val READ_TIMEOUT_MS = 8_000
     }

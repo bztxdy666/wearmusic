@@ -19,6 +19,10 @@ data class PlayerUiState(
     val repeatMode: Int = Player.REPEAT_MODE_OFF,
     val hasNext: Boolean = false,
     val hasPrevious: Boolean = false,
+    /** 睡眠定时器模式：见 [SleepTimer.MODE_OFF] / [SleepTimer.MODE_TIME] / [SleepTimer.MODE_END_OF_TRACK] */
+    val sleepTimerMode: Int = SleepTimer.MODE_OFF,
+    /** 定时结束时刻（SystemClock.elapsedRealtime 时间基准），仅 [SleepTimer.MODE_TIME] 有意义 */
+    val sleepTimerEndAtElapsedMs: Long = 0L,
 )
 
 /** MediaItem extras 中保存歌曲时长的 key（控制器侧拿不到 duration 时作为兜底）。 */

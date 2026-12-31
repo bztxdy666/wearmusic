@@ -23,9 +23,9 @@ import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.Text
 import com.bztxdy.wearmusic.ui.components.PillButton
-import com.bztxdy.wearmusic.ui.theme.Mint
+import com.bztxdy.wearmusic.ui.theme.Primary
 import com.bztxdy.wearmusic.ui.theme.Muted
-import com.bztxdy.wearmusic.ui.theme.OnMint
+import com.bztxdy.wearmusic.ui.theme.OnPrimary
 import com.bztxdy.wearmusic.ui.theme.Panel
 
 /**
@@ -56,7 +56,7 @@ fun PermissionScreen(
                     Icon(
                         imageVector = Icons.Rounded.LibraryMusic,
                         contentDescription = null,
-                        tint = Mint,
+                        tint = Primary,
                         modifier = Modifier.size(26.dp),
                     )
                 }
@@ -86,8 +86,8 @@ fun PermissionScreen(
                 PillButton(
                     text = if (denied) "重新授权" else "授权",
                     onClick = onRequest,
-                    containerColor = Mint,
-                    contentColor = OnMint,
+                    containerColor = Primary,
+                    contentColor = OnPrimary,
                 )
             }
         }

@@ -2,6 +2,7 @@ package com.bztxdy.wearmusic.playback
 
 import android.content.ComponentName
 import android.content.Context
+import android.os.Bundle
 import androidx.core.content.ContextCompat
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -45,6 +46,13 @@ class PlayerConnection(context: Context) {
         }
     }
 
+    /** 监听 session extras（睡眠定时器状态变化时服务会更新 extras）。 */
+    private val sessionListener = object : MediaController.Listener {
+        override fun onExtrasChanged(controller: MediaController, extras: Bundle) {
+            publishState()
+        }
+    }
+
     /** 绑定播放服务。重复调用无副作用。 */
     fun connect() {
         if (controller != null || controllerFuture != null) return
@@ -53,7 +61,9 @@ class PlayerConnection(context: Context) {
             appContext,
             ComponentName(appContext, PlaybackService::class.java),
         )
-        val future = MediaController.Builder(appContext, token).buildAsync()
+        val future = MediaController.Builder(appContext, token)
+            .setListener(sessionListener)
+            .buildAsync()
         controllerFuture = future
         future.addListener({
             try {
@@ -170,6 +180,30 @@ class PlayerConnection(context: Context) {
         }
     }
 
+    /** 设置 N 分钟后自动暂停播放。 */
+    fun setSleepTimer(minutes: Int) {
+        val c = controller ?: return
+        val args = Bundle().apply {
+            putInt(SleepTimer.EXTRA_MODE, SleepTimer.MODE_TIME)
+            putInt(SleepTimer.EXTRA_MINUTES, minutes)
+        }
+        c.sendCustomCommand(SleepTimer.COMMAND, args)
+    }
+
+    /** 设置当前歌曲播完后自动暂停播放。 */
+    fun setSleepTimerEndOfTrack() {
+        val c = controller ?: return
+        val args = Bundle().apply { putInt(SleepTimer.EXTRA_MODE, SleepTimer.MODE_END_OF_TRACK) }
+        c.sendCustomCommand(SleepTimer.COMMAND, args)
+    }
+
+    /** 关闭睡眠定时器。 */
+    fun clearSleepTimer() {
+        val c = controller ?: return
+        val args = Bundle().apply { putInt(SleepTimer.EXTRA_MODE, SleepTimer.MODE_OFF) }
+        c.sendCustomCommand(SleepTimer.COMMAND, args)
+    }
+
     fun release() {
         positionJob?.cancel()
         controller?.removeListener(listener)
@@ -189,14 +223,21 @@ class PlayerConnection(context: Context) {
                     val position = c.currentPosition.coerceAtLeast(0L)
                     val duration = c.duration.takeIf { it != C.TIME_UNSET && it > 0L }
                         ?: current.durationMs
+                    val extras = c.sessionExtras
+                    val sleepMode = extras.getInt(SleepTimer.SESSION_EXTRA_MODE, SleepTimer.MODE_OFF)
+                    val sleepEndAt = extras.getLong(SleepTimer.SESSION_EXTRA_END_AT, 0L)
                     if (position != current.positionMs ||
                         duration != current.durationMs ||
-                        c.isPlaying != current.isPlaying
+                        c.isPlaying != current.isPlaying ||
+                        sleepMode != current.sleepTimerMode ||
+                        sleepEndAt != current.sleepTimerEndAtElapsedMs
                     ) {
                         _state.value = current.copy(
                             positionMs = position,
                             durationMs = duration,
                             isPlaying = c.isPlaying,
+                            sleepTimerMode = sleepMode,
+                            sleepTimerEndAtElapsedMs = sleepEndAt,
                         )
                     }
                 }
@@ -217,6 +258,7 @@ class PlayerConnection(context: Context) {
             ?: metadata?.extras?.getLong(EXTRA_DURATION_MS, 0L)
             ?: 0L
         val albumId = metadata?.extras?.getLong(EXTRA_ALBUM_ID, 0L) ?: 0L
+        val extras = c.sessionExtras
         _state.value = PlayerUiState(
             connected = true,
             isPlaying = c.isPlaying,
@@ -231,6 +273,8 @@ class PlayerConnection(context: Context) {
             repeatMode = c.repeatMode,
             hasNext = c.hasNextMediaItem(),
             hasPrevious = c.hasPreviousMediaItem(),
+            sleepTimerMode = extras.getInt(SleepTimer.SESSION_EXTRA_MODE, SleepTimer.MODE_OFF),
+            sleepTimerEndAtElapsedMs = extras.getLong(SleepTimer.SESSION_EXTRA_END_AT, 0L),
         )
     }
 

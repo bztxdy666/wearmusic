@@ -47,10 +47,11 @@ import com.bztxdy.wearmusic.lyrics.LyricsSync
 import com.bztxdy.wearmusic.playback.PlayerUiState
 import com.bztxdy.wearmusic.ui.components.CircleIconButton
 import com.bztxdy.wearmusic.ui.components.PillButton
-import com.bztxdy.wearmusic.ui.theme.Mint
+import com.bztxdy.wearmusic.ui.theme.Primary
 import com.bztxdy.wearmusic.ui.theme.Muted
-import com.bztxdy.wearmusic.ui.theme.OnMint
+import com.bztxdy.wearmusic.ui.theme.OnPrimary
 import com.bztxdy.wearmusic.ui.theme.Panel
+import com.bztxdy.wearmusic.ui.theme.Scrim
 
 /** 歌词列表前面固定有「标题栏 + 来源标签」两项，用于计算自动滚动目标。 */
 private const val LYRICS_HEADER_ITEMS = 2
@@ -135,8 +136,8 @@ fun LyricsScreen(
                             contentDescription = "歌词校正",
                             onClick = { showAdjuster = true },
                             size = 30.dp,
-                            containerColor = if (offsetMs != 0L) Mint else Panel,
-                            contentColor = if (offsetMs != 0L) OnMint else Mint,
+                            containerColor = if (offsetMs != 0L) Primary else Panel,
+                            contentColor = if (offsetMs != 0L) OnPrimary else Primary,
                         )
                     }
                 }
@@ -153,7 +154,7 @@ fun LyricsScreen(
                         Icon(
                             imageVector = Icons.Rounded.Lyrics,
                             contentDescription = null,
-                            tint = Mint,
+                            tint = Primary,
                             modifier = Modifier.size(28.dp),
                         )
                         Spacer(Modifier.height(8.dp))
@@ -200,8 +201,8 @@ fun LyricsScreen(
                         PillButton(
                             text = "重新识别",
                             onClick = onRetry,
-                            containerColor = Mint,
-                            contentColor = OnMint,
+                            containerColor = Primary,
+                            contentColor = OnPrimary,
                         )
                     }
                 }
@@ -216,7 +217,7 @@ fun LyricsScreen(
                                 }
                             },
                             style = MaterialTheme.typography.labelSmall,
-                            color = Mint.copy(alpha = 0.85f),
+                            color = Primary.copy(alpha = 0.85f),
                         )
                     }
                     val lines = state.lyrics.lines
@@ -236,7 +237,7 @@ fun LyricsScreen(
                             onClick = onRetry,
                             modifier = Modifier.padding(top = 6.dp),
                             containerColor = Panel,
-                            contentColor = Mint,
+                            contentColor = Primary,
                         )
                     }
                 }
@@ -270,7 +271,7 @@ private fun LyricsOffsetPanel(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xEE0B1116)),
+            .background(Scrim),
         contentAlignment = Alignment.Center,
     ) {
         Column(
@@ -283,7 +284,7 @@ private fun LyricsOffsetPanel(
             Text(
                 text = "歌词校正",
                 style = MaterialTheme.typography.labelMedium,
-                color = Mint,
+                color = Primary,
             )
             Text(
                 text = LyricsSync.formatOffset(offsetMs),
@@ -293,7 +294,7 @@ private fun LyricsOffsetPanel(
             Text(
                 text = currentLine ?: "等待歌词…",
                 style = MaterialTheme.typography.bodySmall,
-                color = Mint,
+                color = Primary,
                 textAlign = TextAlign.Center,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -328,8 +329,8 @@ private fun LyricsOffsetPanel(
                 PillButton(
                     text = "完成",
                     onClick = onClose,
-                    containerColor = Mint,
-                    contentColor = OnMint,
+                    containerColor = Primary,
+                    contentColor = OnPrimary,
                 )
             }
         }
@@ -366,7 +367,7 @@ private fun LyricLineItem(
     val clickable = synced && line.timeMs != null
     val color = when {
         !synced -> Color.White.copy(alpha = 0.92f)
-        isCurrent -> Mint
+        isCurrent -> Primary
         isPast -> Color.White.copy(alpha = 0.65f)
         else -> Muted
     }

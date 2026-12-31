@@ -19,7 +19,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
-import com.bztxdy.wearmusic.ui.theme.Mint
+import com.bztxdy.wearmusic.ui.theme.Primary
 import com.bztxdy.wearmusic.ui.theme.Panel
 
 /**
@@ -56,7 +56,7 @@ fun AlbumArt(
             Icon(
                 imageVector = Icons.Rounded.MusicNote,
                 contentDescription = null,
-                tint = Mint.copy(alpha = 0.85f),
+                tint = Primary.copy(alpha = 0.85f),
                 modifier = Modifier.size(size * 0.48f),
             )
         }

@@ -5,7 +5,10 @@ import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -13,7 +16,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -22,6 +24,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.wear.compose.material3.AppScaffold
 import com.bztxdy.wearmusic.MusicViewModel
 import com.bztxdy.wearmusic.data.MusicRepository
+import com.bztxdy.wearmusic.ui.components.ExpressiveBackground
+import com.bztxdy.wearmusic.ui.theme.Ink
 
 private enum class Screen { LIST, PLAYER, LYRICS }
 
@@ -71,6 +75,7 @@ fun MusicApp(viewModel: MusicViewModel) {
     val playerState by viewModel.playerState.collectAsStateWithLifecycle()
     val lyricsState by viewModel.lyricsState.collectAsStateWithLifecycle()
     val lyricsOffsetMs by viewModel.lyricsOffsetMs.collectAsStateWithLifecycle()
+    val volume by viewModel.volume.collectAsStateWithLifecycle()
 
     var screen by rememberSaveable { mutableStateOf(Screen.LIST) }
 
@@ -79,16 +84,21 @@ fun MusicApp(viewModel: MusicViewModel) {
     }
 
     if (!hasPermission) {
-        AppScaffold(containerColor = Color.Black) {
-            PermissionScreen(
-                denied = permissionDenied,
-                onRequest = ::requestPermissions,
-            )
+        AppScaffold(containerColor = Ink) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                ExpressiveBackground(Modifier.matchParentSize())
+                PermissionScreen(
+                    denied = permissionDenied,
+                    onRequest = ::requestPermissions,
+                )
+            }
         }
         return
     }
 
-    AppScaffold(containerColor = Color.Black) {
+    AppScaffold(containerColor = Ink) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            ExpressiveBackground(Modifier.matchParentSize())
         if (screen == Screen.LYRICS && playerState.currentMediaId != null) {
             BackHandler { screen = Screen.PLAYER }
             // 进入歌词页或切歌时自动识别歌词
@@ -110,6 +120,7 @@ fun MusicApp(viewModel: MusicViewModel) {
                 albumId = playerState.albumId.takeIf { it > 0L }
                     ?: songs.firstOrNull { it.mediaId == playerState.currentMediaId }?.albumId
                     ?: 0L,
+                volume = volume,
                 onBack = { screen = Screen.LIST },
                 onTogglePlay = viewModel::togglePlayPause,
                 onPrevious = viewModel::previous,
@@ -119,6 +130,12 @@ fun MusicApp(viewModel: MusicViewModel) {
                 onToggleShuffle = viewModel::toggleShuffle,
                 onCycleRepeat = viewModel::cycleRepeat,
                 onOpenLyrics = { screen = Screen.LYRICS },
+                onRefreshVolume = viewModel::refreshVolume,
+                onAdjustVolume = viewModel::adjustVolume,
+                onSetVolume = viewModel::setVolume,
+                onSetSleepTimerMinutes = viewModel::setSleepTimerMinutes,
+                onSetSleepTimerEndOfTrack = viewModel::setSleepTimerEndOfTrack,
+                onClearSleepTimer = viewModel::clearSleepTimer,
                 loadAlbumArt = viewModel::albumArt,
             )
         } else {
@@ -135,6 +152,7 @@ fun MusicApp(viewModel: MusicViewModel) {
                 onOpenPlayer = { screen = Screen.PLAYER },
                 loadAlbumArt = viewModel::albumArt,
             )
+        }
         }
     }
 }

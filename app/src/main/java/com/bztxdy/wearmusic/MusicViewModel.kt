@@ -1,6 +1,11 @@
 package com.bztxdy.wearmusic
 
 import android.app.Application
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.media.AudioManager
 import android.net.Uri
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.lifecycle.AndroidViewModel
@@ -12,6 +17,8 @@ import com.bztxdy.wearmusic.lyrics.LyricsRepository
 import com.bztxdy.wearmusic.lyrics.LyricsSync
 import com.bztxdy.wearmusic.playback.PlayerConnection
 import com.bztxdy.wearmusic.playback.PlayerUiState
+import com.bztxdy.wearmusic.playback.VolumeMath
+import com.bztxdy.wearmusic.playback.VolumeUiState
 import com.bztxdy.wearmusic.ui.LyricsUiState
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,8 +32,21 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private val lyricsRepository = LyricsRepository(application)
     private val lyricsOffsetStore = LyricsOffsetStore(application)
     private val connection = PlayerConnection(application)
+    private val audioManager = application.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
     val playerState: StateFlow<PlayerUiState> = connection.state
+
+    /** 媒体音量（STREAM_MUSIC）状态。 */
+    private val _volume = MutableStateFlow(readVolume())
+    val volume: StateFlow<VolumeUiState> = _volume.asStateFlow()
+
+    /** 音量变化广播（系统音量面板、硬件旋钮等外部调节时同步 UI）。 */
+    private val volumeReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val stream = intent?.getIntExtra(EXTRA_VOLUME_STREAM_TYPE, -1) ?: -1
+            if (stream == AudioManager.STREAM_MUSIC) refreshVolume()
+        }
+    }
 
     private val _lyricsState = MutableStateFlow<LyricsUiState>(LyricsUiState.Idle)
     val lyricsState: StateFlow<LyricsUiState> = _lyricsState.asStateFlow()
@@ -52,6 +72,11 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         connection.connect()
+        val filter = IntentFilter().apply {
+            addAction(ACTION_VOLUME_CHANGED)
+            addAction(ACTION_STREAM_MUTE_CHANGED)
+        }
+        runCatching { application.registerReceiver(volumeReceiver, filter) }
     }
 
     /** 重新扫描本地音乐。 */
@@ -92,6 +117,49 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     fun toggleShuffle() = connection.toggleShuffle()
 
     fun cycleRepeat() = connection.cycleRepeat()
+
+    // ---------------- 音量 ----------------
+
+    private fun readVolume(): VolumeUiState {
+        val max = runCatching { audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC) }
+            .getOrDefault(15).coerceAtLeast(1)
+        val current = runCatching { audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) }
+            .getOrDefault(0)
+        return VolumeUiState(current = VolumeMath.clamp(current, max), max = max)
+    }
+
+    /** 重新读取系统媒体音量（打开音量面板时调用）。 */
+    fun refreshVolume() {
+        _volume.value = readVolume()
+    }
+
+    /** 设置媒体音量档位。 */
+    fun setVolume(index: Int) {
+        val max = _volume.value.max.coerceAtLeast(1)
+        val target = VolumeMath.clamp(index, max)
+        runCatching {
+            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
+        }
+        _volume.value = _volume.value.copy(current = target)
+        refreshVolume()
+    }
+
+    /** 在当前音量基础上加减若干档（旋转表圈时每次 ±1 档）。 */
+    fun adjustVolume(delta: Int) {
+        if (delta == 0) return
+        setVolume(VolumeMath.step(_volume.value.current, delta, _volume.value.max))
+    }
+
+    // ---------------- 睡眠定时器（实际计时在 PlaybackService 中） ----------------
+
+    /** 设置 N 分钟后自动暂停播放。 */
+    fun setSleepTimerMinutes(minutes: Int) = connection.setSleepTimer(minutes)
+
+    /** 当前歌曲播完后自动暂停播放。 */
+    fun setSleepTimerEndOfTrack() = connection.setSleepTimerEndOfTrack()
+
+    /** 关闭定时停止播放。 */
+    fun clearSleepTimer() = connection.clearSleepTimer()
 
     suspend fun albumArt(albumId: Long, sizePx: Int): ImageBitmap? =
         repository.loadAlbumArt(albumId, sizePx)
@@ -163,7 +231,14 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
+        runCatching { getApplication<Application>().unregisterReceiver(volumeReceiver) }
         connection.release()
         super.onCleared()
+    }
+
+    private companion object {
+        const val ACTION_VOLUME_CHANGED = "android.media.VOLUME_CHANGED_ACTION"
+        const val ACTION_STREAM_MUTE_CHANGED = "android.media.STREAM_MUTE_CHANGED_ACTION"
+        const val EXTRA_VOLUME_STREAM_TYPE = "android.media.EXTRA_VOLUME_STREAM_TYPE"
     }
 }
