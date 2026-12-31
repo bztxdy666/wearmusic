@@ -11,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,7 +28,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Remove
@@ -68,10 +68,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
-import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
-import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
 import androidx.wear.compose.material3.MaterialTheme
-import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.Text
 import com.bztxdy.wearmusic.playback.PlayerUiState
 import com.bztxdy.wearmusic.playback.SleepTimer
@@ -93,8 +90,8 @@ import com.bztxdy.wearmusic.util.formatDuration
 import kotlinx.coroutines.delay
 
 /**
- * 播放页：封面 + 环形进度 + 进度条（可横向拖动）/ 主控制 / 随机、快进快退、循环 /
- * 音量（支持旋转表圈）/ 定时停止播放 / 歌词入口。
+ * 播放页：一屏紧凑布局不翻页（封面+环形进度 / 歌名歌手 / 进度条可拖动 / 主控制 / 随机·快退快进·循环），
+ * 音量与定时按钮在封面两侧；右滑进入歌词页，下滑返回列表。
  */
 @Composable
 fun PlayerScreen(
@@ -120,9 +117,10 @@ fun PlayerScreen(
     onSetSleepTimerCustomMinutes: (Int) -> Unit,
     loadAlbumArt: suspend (Long, Int) -> ImageBitmap?,
 ) {
-    val listState = rememberScalingLazyListState()
     var dragFraction by remember { mutableStateOf<Float?>(null) }
     val currentOnSeek by rememberUpdatedState(onSeek)
+    val currentOnBack by rememberUpdatedState(onBack)
+    val currentOnOpenLyrics by rememberUpdatedState(onOpenLyrics)
 
     var showVolumePanel by remember { mutableStateOf(false) }
     var showSleepTimerPanel by remember { mutableStateOf(false) }
@@ -135,69 +133,78 @@ fun PlayerScreen(
         state.sleepTimerMode,
         state.sleepTimerEndAtElapsedMs,
     )
+    val timerActive = state.sleepTimerMode != SleepTimer.MODE_OFF
+    val swipeThresholdPx = with(LocalDensity.current) { 48.dp.toPx() }
+    val overlayOpen = showVolumePanel || showSleepTimerPanel
 
-    BackHandler(enabled = showVolumePanel || showSleepTimerPanel) {
+    BackHandler(enabled = overlayOpen) {
         if (showVolumePanel) showVolumePanel = false else showSleepTimerPanel = false
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        ScreenScaffold(scrollState = listState) { contentPadding ->
-            ScalingLazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxSize(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                contentPadding = contentPadding,
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+    // 一屏放完不滚动：封面+音量/定时 → 歌名歌手 → 进度 → 主控制 → 随机/快退快进/循环
+    // 手势：右滑 = 歌词页；下滑 = 返回列表
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .pointerInput(overlayOpen) {
+                if (overlayOpen) return@pointerInput
+                var totalDx = 0f
+                detectHorizontalDragGestures(
+                    onDragStart = { totalDx = 0f },
+                    onDragCancel = { totalDx = 0f },
+                    onDragEnd = { if (totalDx > swipeThresholdPx) currentOnOpenLyrics() },
+                    onHorizontalDrag = { change, dragAmount ->
+                        totalDx += dragAmount
+                        change.consume()
+                    },
+                )
+            }
+            .pointerInput(overlayOpen) {
+                if (overlayOpen) return@pointerInput
+                var totalDy = 0f
+                detectVerticalDragGestures(
+                    onDragStart = { totalDy = 0f },
+                    onDragCancel = { totalDy = 0f },
+                    onDragEnd = { if (totalDy > swipeThresholdPx) currentOnBack() },
+                    onVerticalDrag = { change, dragAmount ->
+                        totalDy += dragAmount
+                        change.consume()
+                    },
+                )
+            },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 12.dp, vertical = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            // 封面 + 左右两个小按钮（音量 / 定时）
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                item(key = "top") {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        CircleIconButton(
-                            imageVector = Icons.Rounded.KeyboardArrowDown,
-                            contentDescription = "返回列表",
-                            onClick = onBack,
-                            size = 32.dp,
-                            containerColor = Panel,
-                            contentColor = Color.White,
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = "正在播放",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Muted,
-                            modifier = Modifier.weight(1f),
-                        )
-                        CircleIconButton(
-                            imageVector = Icons.Rounded.VolumeUp,
-                            contentDescription = "音量",
-                            onClick = {
-                                onRefreshVolume()
-                                showVolumePanel = true
-                            },
-                            size = 32.dp,
-                            containerColor = Panel,
-                            contentColor = Primary,
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        CircleIconButton(
-                            imageVector = Icons.Rounded.Lyrics,
-                            contentDescription = "查看歌词",
-                            onClick = onOpenLyrics,
-                            size = 32.dp,
-                            containerColor = Panel,
-                            contentColor = Primary,
-                        )
-                    }
-                }
-
-                item(key = "art") {
+                CircleIconButton(
+                    imageVector = Icons.Rounded.VolumeUp,
+                    contentDescription = "音量",
+                    onClick = {
+                        onRefreshVolume()
+                        showVolumePanel = true
+                    },
+                    size = 28.dp,
+                    containerColor = Panel,
+                    contentColor = Primary,
+                )
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.Center,
+                ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Canvas(modifier = Modifier.size(94.dp)) {
-                            val strokeWidth = 5.dp.toPx()
+                        Canvas(modifier = Modifier.size(58.dp)) {
+                            val strokeWidth = 4.dp.toPx()
                             val inset = strokeWidth / 2f
                             val arcSize = Size(size.width - strokeWidth, size.height - strokeWidth)
                             val topLeft = Offset(inset, inset)
@@ -224,195 +231,178 @@ fun PlayerScreen(
                         }
                         AlbumArt(
                             albumId = albumId,
-                            size = 76.dp,
+                            size = 46.dp,
                             loadAlbumArt = loadAlbumArt,
                         )
                     }
                 }
+                CircleIconButton(
+                    imageVector = Icons.Rounded.Timer,
+                    contentDescription = "定时停止",
+                    onClick = { showSleepTimerPanel = true },
+                    size = 28.dp,
+                    containerColor = if (timerActive) PrimaryContainer else Panel,
+                    contentColor = if (timerActive) PrimaryBright else Primary,
+                )
+            }
 
-                item(key = "meta") {
-                    Column(
+            // 歌名 / 歌手
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    text = state.title.ifBlank { "未知歌曲" },
+                    style = MaterialTheme.typography.titleSmall,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                )
+                Text(
+                    text = state.artist.ifBlank { "未知艺术家" },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Muted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                )
+            }
+
+            // 进度条（可横向拖动）+ 两端时间
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = formatDuration(displayedPosition),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Muted,
+                )
+                Spacer(Modifier.width(5.dp))
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(24.dp)
+                        .pointerInput(duration) {
+                            if (duration <= 0L) return@pointerInput
+                            detectHorizontalDragGestures(
+                                onDragStart = { offset ->
+                                    dragFraction = (offset.x / size.width).coerceIn(0f, 1f)
+                                },
+                                onDragEnd = {
+                                    dragFraction?.let { f -> currentOnSeek((f * duration).toLong()) }
+                                    dragFraction = null
+                                },
+                                onDragCancel = { dragFraction = null },
+                                onHorizontalDrag = { change, dragAmount ->
+                                    change.consume()
+                                    val base = dragFraction ?: 0f
+                                    dragFraction = (base + dragAmount / size.width).coerceIn(0f, 1f)
+                                },
+                            )
+                        },
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 8.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Text(
-                            text = state.title.ifBlank { "未知歌曲" },
-                            style = MaterialTheme.typography.titleSmall,
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            textAlign = TextAlign.Center,
-                        )
-                        Text(
-                            text = state.artist.ifBlank { "未知艺术家" },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Muted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            textAlign = TextAlign.Center,
-                        )
-                    }
-                }
-
-                item(key = "seek") {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(28.dp)
-                                .pointerInput(duration) {
-                                    if (duration <= 0L) return@pointerInput
-                                    detectHorizontalDragGestures(
-                                        onDragStart = { offset ->
-                                            dragFraction = (offset.x / size.width).coerceIn(0f, 1f)
-                                        },
-                                        onDragEnd = {
-                                            dragFraction?.let { f -> currentOnSeek((f * duration).toLong()) }
-                                            dragFraction = null
-                                        },
-                                        onDragCancel = { dragFraction = null },
-                                        onHorizontalDrag = { change, dragAmount ->
-                                            change.consume()
-                                            val base = dragFraction ?: 0f
-                                            dragFraction = (base + dragAmount / size.width).coerceIn(0f, 1f)
-                                        },
-                                    )
-                                },
-                            contentAlignment = Alignment.CenterStart,
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(8.dp)
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(Track),
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth(fraction)
-                                    .height(8.dp)
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(Primary),
-                            )
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(
-                                text = formatDuration(displayedPosition),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Muted,
-                            )
-                            Text(
-                                text = formatDuration(duration),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Muted,
-                            )
-                        }
-                    }
-                }
-
-                item(key = "controls") {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    ) {
-                        CircleIconButton(
-                            imageVector = Icons.Rounded.SkipPrevious,
-                            contentDescription = "上一首",
-                            onClick = onPrevious,
-                            size = 42.dp,
-                            containerColor = Panel,
-                            contentColor = Color.White,
-                        )
-                        CircleIconButton(
-                            imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = if (state.isPlaying) "暂停" else "播放",
-                            onClick = onTogglePlay,
-                            size = 62.dp,
-                            containerColor = Primary,
-                            contentColor = OnPrimary,
-                        )
-                        CircleIconButton(
-                            imageVector = Icons.Rounded.SkipNext,
-                            contentDescription = "下一首",
-                            onClick = onNext,
-                            size = 42.dp,
-                            containerColor = Panel,
-                            contentColor = Color.White,
-                        )
-                    }
-                }
-
-                item(key = "secondary") {
-                    val shuffleOn = state.shuffleEnabled
-                    val repeatOn = state.repeatMode != Player.REPEAT_MODE_OFF
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        CircleIconButton(
-                            imageVector = Icons.Rounded.Shuffle,
-                            contentDescription = if (shuffleOn) "关闭随机播放" else "开启随机播放",
-                            onClick = onToggleShuffle,
-                            size = 34.dp,
-                            containerColor = if (shuffleOn) Primary else Panel,
-                            contentColor = if (shuffleOn) OnPrimary else Muted,
-                        )
-                        CircleIconButton(
-                            imageVector = Icons.Rounded.Replay10,
-                            contentDescription = "后退 10 秒",
-                            onClick = { onSeekBy(-10_000L) },
-                            size = 34.dp,
-                            containerColor = Panel,
-                            contentColor = Color.White,
-                        )
-                        CircleIconButton(
-                            imageVector = Icons.Rounded.Forward10,
-                            contentDescription = "前进 10 秒",
-                            onClick = { onSeekBy(10_000L) },
-                            size = 34.dp,
-                            containerColor = Panel,
-                            contentColor = Color.White,
-                        )
-                        CircleIconButton(
-                            imageVector = if (state.repeatMode == Player.REPEAT_MODE_ONE) {
-                                Icons.Rounded.RepeatOne
-                            } else {
-                                Icons.Rounded.Repeat
-                            },
-                            contentDescription = repeatDescription(state.repeatMode),
-                            onClick = onCycleRepeat,
-                            size = 34.dp,
-                            containerColor = if (repeatOn) Primary else Panel,
-                            contentColor = if (repeatOn) OnPrimary else Muted,
-                        )
-                    }
-                }
-
-                item(key = "tools") {
-                    val timerActive = state.sleepTimerMode != SleepTimer.MODE_OFF
-                    val timerText = when (state.sleepTimerMode) {
-                        SleepTimer.MODE_TIME -> "定时 ${formatDuration(sleepRemainingMs)}"
-                        SleepTimer.MODE_END_OF_TRACK -> "播完本曲暂停"
-                        else -> "定时停止"
-                    }
-                    PillButton(
-                        text = timerText,
-                        onClick = { showSleepTimerPanel = true },
-                        leadingIcon = Icons.Rounded.Timer,
-                        containerColor = if (timerActive) PrimaryContainer else Panel,
-                        contentColor = if (timerActive) PrimaryBright else Primary,
-                        horizontalPadding = 14.dp,
-                        verticalPadding = 8.dp,
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(Track),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(fraction)
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(Primary),
                     )
                 }
+                Spacer(Modifier.width(5.dp))
+                Text(
+                    text = formatDuration(duration),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Muted,
+                )
+            }
+
+            // 主控制：上一首 / 播放暂停 / 下一首
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                CircleIconButton(
+                    imageVector = Icons.Rounded.SkipPrevious,
+                    contentDescription = "上一首",
+                    onClick = onPrevious,
+                    size = 34.dp,
+                    containerColor = Panel,
+                    contentColor = Color.White,
+                )
+                CircleIconButton(
+                    imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    contentDescription = if (state.isPlaying) "暂停" else "播放",
+                    onClick = onTogglePlay,
+                    size = 48.dp,
+                    containerColor = Primary,
+                    contentColor = OnPrimary,
+                )
+                CircleIconButton(
+                    imageVector = Icons.Rounded.SkipNext,
+                    contentDescription = "下一首",
+                    onClick = onNext,
+                    size = 34.dp,
+                    containerColor = Panel,
+                    contentColor = Color.White,
+                )
+            }
+
+            // 底部一行：随机 / 后退 10 秒 / 前进 10 秒 / 循环
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                val shuffleOn = state.shuffleEnabled
+                val repeatOn = state.repeatMode != Player.REPEAT_MODE_OFF
+                CircleIconButton(
+                    imageVector = Icons.Rounded.Shuffle,
+                    contentDescription = if (shuffleOn) "关闭随机播放" else "开启随机播放",
+                    onClick = onToggleShuffle,
+                    size = 28.dp,
+                    containerColor = if (shuffleOn) Primary else Panel,
+                    contentColor = if (shuffleOn) OnPrimary else Muted,
+                )
+                CircleIconButton(
+                    imageVector = Icons.Rounded.Replay10,
+                    contentDescription = "后退 10 秒",
+                    onClick = { onSeekBy(-10_000L) },
+                    size = 28.dp,
+                    containerColor = Panel,
+                    contentColor = Color.White,
+                )
+                CircleIconButton(
+                    imageVector = Icons.Rounded.Forward10,
+                    contentDescription = "前进 10 秒",
+                    onClick = { onSeekBy(10_000L) },
+                    size = 28.dp,
+                    containerColor = Panel,
+                    contentColor = Color.White,
+                )
+                CircleIconButton(
+                    imageVector = if (state.repeatMode == Player.REPEAT_MODE_ONE) {
+                        Icons.Rounded.RepeatOne
+                    } else {
+                        Icons.Rounded.Repeat
+                    },
+                    contentDescription = repeatDescription(state.repeatMode),
+                    onClick = onCycleRepeat,
+                    size = 28.dp,
+                    containerColor = if (repeatOn) Primary else Panel,
+                    contentColor = if (repeatOn) OnPrimary else Muted,
+                )
             }
         }
 
