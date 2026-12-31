@@ -314,10 +314,24 @@ fun LyricsScreen(
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f),
                                 )
-                                if (state.versions.size > 1 && !alignMode) {
+                                if (!alignMode) {
+                                    // 有本地歌词候选且当前用的不是本地 → 一键切回本地
+                                    val localVersion = state.versions.firstOrNull { it.key.startsWith("local:") }
+                                    if (localVersion != null && state.selectedKey != localVersion.key) {
+                                        Spacer(Modifier.width(4.dp))
+                                        PillButton(
+                                            text = "本地",
+                                            onClick = { onSelectVersion(localVersion.key) },
+                                            containerColor = Primary,
+                                            contentColor = OnPrimary,
+                                            horizontalPadding = 8.dp,
+                                            verticalPadding = 3.dp,
+                                        )
+                                    }
+                                    // 版本按钮始终显示（哪怕只有 1 个版本），点开可看到本地/内嵌/网络全部候选
                                     Spacer(Modifier.width(4.dp))
                                     PillButton(
-                                        text = "换版本 ${state.versions.size}",
+                                        text = "版本 ${state.versions.size}",
                                         onClick = { showVersions = true },
                                         containerColor = PanelHigh,
                                         contentColor = Primary,

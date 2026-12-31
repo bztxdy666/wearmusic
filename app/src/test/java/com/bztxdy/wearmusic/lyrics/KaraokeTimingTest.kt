@@ -49,15 +49,48 @@ class KaraokeTimingTest {
             LyricLine(10_000L, "这是一句很长很长很长很长的中文歌词"),
             LyricLine(10_000L, "A very long english translation line that goes on and on"),
         )
-        // 下一组 1.5 秒后就来 → 整组在 11.5s 前涂完，两行按比例压缩
+        // 下一组 1.5 秒后就来 → 整段 [10.0s, 11.5s] 按两行估算比例切成连续小段
         val timing = KaraokeTiming.groupTiming(group, nextDistinctStartMs = 11_500L)
         assertEquals(11_500L, timing.endMs)
         assertEquals(11_500L, timing.lineWindows.last().second)
+        assertEquals(timing.lineWindows[0].second, timing.lineWindows[1].first)
     }
 
     @Test
-    fun singleLineGroupUsesEstimateWhenGapIsLong() {
-        val timing = KaraokeTiming.groupTiming(listOf(LyricLine(10_000L, "短句")), nextDistinctStartMs = 30_000L)
+    fun singleLineGroupChainsUntilNextLine() {
+        // 单语：从这句开口一直涂到下一句开口（上一行涂满的瞬间下一行开始）
+        val timing = KaraokeTiming.groupTiming(listOf(LyricLine(10_000L, "短句")), nextDistinctStartMs = 12_000L)
+        assertEquals(12_000L, timing.endMs)
+        assertEquals(10_000L to 12_000L, timing.lineWindows.single())
+    }
+
+    @Test
+    fun lastLineUsesEstimateWhenNoNextLine() {
+        val timing = KaraokeTiming.groupTiming(listOf(LyricLine(10_000L, "短句")), nextDistinctStartMs = null)
         assertTrue(timing.endMs > 10_000L && timing.endMs < 15_000L)
+    }
+
+    @Test
+    fun longInstrumentalBreakIsCapped() {
+        // 间奏 50 秒：不慢慢涂 50 秒，按估算封顶（至少 6 秒）
+        val timing = KaraokeTiming.groupTiming(listOf(LyricLine(10_000L, "短句")), nextDistinctStartMs = 60_000L)
+        assertEquals(16_000L, timing.endMs)
+    }
+
+    @Test
+    fun bilingualGroupSpansWholeGapSequentially() {
+        val group = listOf(
+            LyricLine(10_000L, "故事的小黄花"),
+            LyricLine(10_000L, "The little yellow flower of the story"),
+        )
+        val timing = KaraokeTiming.groupTiming(group, nextDistinctStartMs = 15_000L)
+        assertEquals(10_000L, timing.startMs)
+        assertEquals(15_000L, timing.endMs)
+        val (zhStart, zhEnd) = timing.lineWindows[0]
+        val (enStart, enEnd) = timing.lineWindows[1]
+        assertEquals(10_000L, zhStart)
+        assertEquals(zhEnd, enStart)
+        assertEquals(15_000L, enEnd)
+        assertTrue(zhEnd > zhStart && enEnd > enStart)
     }
 }

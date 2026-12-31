@@ -8,8 +8,10 @@ import com.bztxdy.wearmusic.data.LyricLine
  * 歌词只有逐句时间戳，没有每个字的时间：一句从开口时刻起，按「估算的演唱时长」把整句从左到右涂满。
  * 估算规则：中文等 CJK 字符约 260ms/字，英文等字符约 95ms/字，限制在 0.9–12 秒。
  *
- * 同一时间戳的多行（中英双语）是**一行接着一行**唱：先涂完第一行，再涂第二行（顺序按文件里的行序）；
- * 整组必须在下一组歌词开始前涂完，时间不够时按各行估算时长比例压缩。
+ * 涂色永远是**一行接着一行**：上一行完全涂满的那一刻，下一行立刻开始涂（单语、双语都一样，同一时刻只有一行在涂）。
+ * - 单行一组：从这句开口一直涂到下一句开口（连续衔接）；遇到超长间奏才按估算时长封顶（3 倍估算且至少 6 秒）
+ * - 同一时间戳的多行（中英双语）：整段 [本组开口, 下一组开口] 按各行估算时长比例切成连续小段，先涂第一行再涂第二行
+ * - 最后一句没有下一句：按估算时长涂完
  */
 object KaraokeTiming {
 
@@ -40,7 +42,9 @@ object KaraokeTiming {
         val durations = group.map { estimateLineDurationMs(it.text) }
         val total = durations.sum().coerceAtLeast(1L)
         val window = if (nextDistinctStartMs != null) {
-            minOf(total, (nextDistinctStartMs - start).coerceAtLeast(300L))
+            // 一直涂到下一句开口，保证上一行涂满的瞬间下一行开始涂；超长间奏时按估算封顶
+            val gap = (nextDistinctStartMs - start).coerceAtLeast(300L)
+            minOf(gap, maxOf(total * 3L, 6_000L))
         } else {
             total
         }
