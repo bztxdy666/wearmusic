@@ -60,4 +60,17 @@ class LrcParserTest {
         assertNull(LrcParser.parse("", LyricsSource.LOCAL_FILE))
         assertNull(LrcParser.parse("[ti:只有元数据]\n[ar:某人]\n[00:01.00]\n", LyricsSource.LOCAL_FILE))
     }
+
+    @Test
+    fun untaggedTranslationSharesTimestamp() {
+        val raw = "[00:10.00]故事的小黄花\nThe little yellow flower of the story\n[00:15.00]从出生那年就飘着\nIt floated from the year I was born"
+        val lyrics = LrcParser.parse(raw, LyricsSource.LOCAL_FILE)!!
+        assertEquals(4, lyrics.lines.size)
+        assertEquals(10_000L, lyrics.lines[0].timeMs)
+        assertEquals(10_000L, lyrics.lines[1].timeMs)
+        assertEquals("The little yellow flower of the story", lyrics.lines[1].text)
+        assertEquals(15_000L, lyrics.lines[2].timeMs)
+        assertEquals(15_000L, lyrics.lines[3].timeMs)
+        assertEquals(true, lyrics.synced)
+    }
 }

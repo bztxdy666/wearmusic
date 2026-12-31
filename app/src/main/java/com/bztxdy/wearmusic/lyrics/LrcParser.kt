@@ -27,6 +27,7 @@ object LrcParser {
         if (text.isBlank()) return null
 
         var offsetMs = 0L
+        var lastTimedMs: Long? = null
         val timed = mutableListOf<LyricLine>()
         val plain = mutableListOf<LyricLine>()
 
@@ -41,6 +42,7 @@ object LrcParser {
                 for (tag in timeTags) {
                     timed += LyricLine(timeMs = timeOf(tag), text = content)
                 }
+                lastTimedMs = timeOf(timeTags.last())
                 continue
             }
 
@@ -51,7 +53,14 @@ object LrcParser {
                 }
                 continue
             }
-            plain += LyricLine(timeMs = null, text = line)
+            // 没有时间戳的普通行：如果前面已经出现过带时间戳的歌词（如中文行下的英文翻译行），
+            // 视为上一行的翻译，共用上一行的时间戳（这样双语两行会被当成一组，逐行涂色）
+            val prevTime = lastTimedMs
+            if (prevTime != null) {
+                timed += LyricLine(timeMs = prevTime, text = line)
+            } else {
+                plain += LyricLine(timeMs = null, text = line)
+            }
         }
 
         if (timed.isNotEmpty()) {

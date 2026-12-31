@@ -1,6 +1,7 @@
 package com.bztxdy.wearmusic.ui
 
 import android.os.SystemClock
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
@@ -26,6 +27,7 @@ import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.TrackChanges
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -39,6 +41,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -51,11 +54,15 @@ import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.Text
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.bztxdy.wearmusic.data.Lyrics
 import com.bztxdy.wearmusic.data.LyricsSource
 import com.bztxdy.wearmusic.data.LyricsVersion
 import com.bztxdy.wearmusic.lyrics.KaraokeTiming
 import com.bztxdy.wearmusic.lyrics.LyricsSync
+import com.bztxdy.wearmusic.lyrics.PublicLyricsAccess
 import com.bztxdy.wearmusic.playback.PlayerUiState
 import com.bztxdy.wearmusic.ui.components.CircleIconButton
 import com.bztxdy.wearmusic.ui.components.PillButton
@@ -96,6 +103,31 @@ fun LyricsScreen(
     onSelectVersion: (String) -> Unit,
 ) {
     val listState = rememberScalingLazyListState()
+    val context = LocalContext.current
+    // 与音频同目录的 .lrc 需要「所有文件访问权限」才能读；用户授权返回后自动重新读取歌词
+    var publicAccess by remember { mutableStateOf(PublicLyricsAccess.hasAccess(context)) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val now = PublicLyricsAccess.hasAccess(context)
+                if (now && !publicAccess) onRetry()
+                publicAccess = now
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    val requestPublicAccess: () -> Unit = {
+        val opened = PublicLyricsAccess.openSettings(context)
+        if (!opened) {
+            Toast.makeText(
+                context,
+                "请用电脑执行 adb shell appops set com.bztxdy.wearmusic MANAGE_EXTERNAL_STORAGE allow",
+                Toast.LENGTH_LONG,
+            ).show()
+        }
+    }
     var showAdjuster by remember { mutableStateOf(false) }
     var alignMode by remember { mutableStateOf(false) }
     var selectedIndex by remember { mutableStateOf(-1) }
@@ -304,6 +336,17 @@ fun LyricsScreen(
                                 containerColor = Primary,
                                 contentColor = OnPrimary,
                             )
+                            if (!publicAccess) {
+                                Spacer(Modifier.height(6.dp))
+                                PillButton(
+                                    text = "授权读取音乐文件夹歌词",
+                                    onClick = requestPublicAccess,
+                                    containerColor = PanelHigh,
+                                    contentColor = Primary,
+                                    horizontalPadding = 10.dp,
+                                    verticalPadding = 5.dp,
+                                )
+                            }
                         }
                     }
 
@@ -436,6 +479,11 @@ fun LyricsScreen(
             VersionSheet(
                 versions = state.versions,
                 selectedKey = state.selectedKey,
+                canGrantPublic = !publicAccess,
+                onGrantPublic = {
+                    showVersions = false
+                    requestPublicAccess()
+                },
                 onSelect = { key ->
                     showVersions = false
                     onSelectVersion(key)
@@ -542,6 +590,8 @@ private fun AlignControls(
 private fun VersionSheet(
     versions: List<LyricsVersion>,
     selectedKey: String,
+    canGrantPublic: Boolean,
+    onGrantPublic: () -> Unit,
     onSelect: (String) -> Unit,
     onClose: () -> Unit,
 ) {
@@ -597,6 +647,31 @@ private fun VersionSheet(
                                 color = Primary,
                             )
                         }
+                    }
+                }
+            }
+            if (canGrantPublic) {
+                item(key = "sheet-grant") {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.padding(top = 6.dp),
+                    ) {
+                        PillButton(
+                            text = "读取音乐文件夹里的歌词",
+                            onClick = onGrantPublic,
+                            containerColor = PanelHigh,
+                            contentColor = Primary,
+                            horizontalPadding = 10.dp,
+                            verticalPadding = 5.dp,
+                        )
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            text = "和歌曲放一起的同名 .lrc 需要开启「所有文件访问」权限",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Muted,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                        )
                     }
                 }
             }

@@ -1,6 +1,8 @@
 package com.bztxdy.wearmusic.lyrics
 
 import android.content.Context
+import android.os.Environment
+import android.provider.MediaStore
 import com.bztxdy.wearmusic.data.Lyrics
 import com.bztxdy.wearmusic.data.LyricsSource
 import com.bztxdy.wearmusic.data.Song
@@ -63,6 +65,63 @@ class LyricsRepository(context: Context) {
         val out = mutableListOf<File>()
         for (root in roots) collectLyricsFiles(root, 0, out)
         return out
+    }
+
+    /**
+     * 与音频文件同目录（或常见音乐目录）里与当前歌曲匹配的 .lrc / .txt：
+     * 只在拿到「所有文件访问权限」时才扫描，且只收文件名能匹配上当前歌的，避免把整个音乐目录的歌词全列出来。
+     */
+    private fun publicLyricsFiles(song: Song): List<File> {
+        if (!PublicLyricsAccess.hasAccess(appContext)) return emptyList()
+        val dirs = LinkedHashSet<File>()
+        audioDirOf(song)?.let { dirs += it }
+        val ext = Environment.getExternalStorageDirectory()
+        for (rel in listOf("Music", "Music/lyrics", "lyrics", "Download", "Download/lyrics")) {
+            dirs += File(ext, rel)
+        }
+        val out = mutableListOf<File>()
+        for (dir in dirs) {
+            val files = dir.listFiles { f -> f.isFile && isLyricsFile(f) } ?: continue
+            for (f in files.sortedBy { it.name }) {
+                if (LyricsMatcher.score(f.name, song.title, song.artist, song.fileName) > 0) {
+                    out += f
+                }
+            }
+        }
+        return out
+    }
+
+    /** 当前音频文件所在目录（通过 MediaStore 的绝对路径 / 相对路径得到）。 */
+    private fun audioDirOf(song: Song): File? {
+        runCatching {
+            appContext.contentResolver.query(
+                song.uri,
+                arrayOf(MediaStore.Audio.Media.DATA),
+                null,
+                null,
+                null,
+            )?.use { c ->
+                if (c.moveToFirst()) {
+                    val path = c.getString(0)
+                    if (!path.isNullOrBlank()) return File(path).parentFile
+                }
+            }
+        }
+        runCatching {
+            appContext.contentResolver.query(
+                song.uri,
+                arrayOf(MediaStore.Audio.Media.RELATIVE_PATH),
+                null,
+                null,
+                null,
+            )?.use { c ->
+                if (c.moveToFirst()) {
+                    val rel = c.getString(0)
+                    if (!rel.isNullOrBlank()) return File(Environment.getExternalStorageDirectory(), rel)
+                }
+            }
+        }
+        return null
     }
 
     private fun collectLyricsFiles(dir: File, depth: Int, out: MutableList<File>) {
@@ -177,9 +236,16 @@ class LyricsRepository(context: Context) {
         val seen = mutableSetOf<String>()
         val matched = mutableListOf<LyricsCandidate>()
         val others = mutableListOf<LyricsCandidate>()
-        // 优先扫描标准的 lyrics/ 子目录，再扫其余目录，保证同名匹配优先
-        val files = localLyricsFiles().sortedWith(
-            compareBy<File> { if (it.parentFile?.name == "lyrics") 0 else 1 }.thenBy { it.name },
+        // 应用专属目录（全部列出，含未匹配）+ 音乐文件夹里的同名/匹配 .lrc；标准的 lyrics/ 子目录优先，保证同名匹配优先
+        val files = (localLyricsFiles() + publicLyricsFiles(song)).distinctBy { it.absolutePath }.sortedWith(
+            compareBy<File> {
+                when {
+                    it.parentFile?.name == "lyrics" -> 0
+                    it.absolutePath.startsWith(appContext.getExternalFilesDir(null)?.absolutePath.orEmpty()) ||
+                        it.absolutePath.startsWith(appContext.filesDir.absolutePath) -> 1
+                    else -> 2
+                }
+            }.thenBy { it.name },
         )
         for (file in files) {
             if (!seen.add(file.name)) continue
@@ -441,7 +507,7 @@ class LyricsRepository(context: Context) {
         const val LRCLIB_BASE = "https://lrclib.net"
         const val NETEASE_BASE = "https://music.163.com"
         const val KEY_EMBEDDED = "embedded"
-        const val USER_AGENT = "WearMusic/1.11.0 (https://github.com/bztxdy666/wearmusic)"
+        const val USER_AGENT = "WearMusic/1.12.0 (https://github.com/bztxdy666/wearmusic)"
         const val CONNECT_TIMEOUT_MS = 6_000
         const val READ_TIMEOUT_MS = 8_000
         const val MAX_VERSIONS = 6
