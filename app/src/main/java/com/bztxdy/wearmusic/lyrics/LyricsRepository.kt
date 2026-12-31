@@ -507,7 +507,7 @@ class LyricsRepository(context: Context) {
         const val LRCLIB_BASE = "https://lrclib.net"
         const val NETEASE_BASE = "https://music.163.com"
         const val KEY_EMBEDDED = "embedded"
-        const val USER_AGENT = "WearMusic/1.13.0 (https://github.com/bztxdy666/wearmusic)"
+        const val USER_AGENT = "WearMusic/1.14.0 (https://github.com/bztxdy666/wearmusic)"
         const val CONNECT_TIMEOUT_MS = 6_000
         const val READ_TIMEOUT_MS = 8_000
         const val MAX_VERSIONS = 6

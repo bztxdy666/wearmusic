@@ -38,12 +38,14 @@ import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -75,6 +77,7 @@ import com.bztxdy.wearmusic.ui.theme.PrimaryContainer
 import com.bztxdy.wearmusic.ui.theme.Scrim
 import com.bztxdy.wearmusic.ui.theme.Tertiary
 import kotlinx.coroutines.delay
+import kotlin.math.floor
 
 /** 歌词列表前面固定有「标题栏 + 来源标签」两项，用于计算自动滚动目标。 */
 private const val LYRICS_HEADER_ITEMS = 2
@@ -840,33 +843,33 @@ private fun LyricLineItem(
         contentAlignment = Alignment.Center,
     ) {
         if (active) {
+            // 逐字点亮（不是整行一根线扫过去）：按进度算出已经唱到第几个字，已唱的字直接变成高亮色，
+            // 正在唱的那一个字按比例从底色渐变到高亮色，还没唱到的字保持底色；换行时也按阅读顺序逐字变。
             val fillColor = if (selected) Tertiary else Primary
-            Box(contentAlignment = Alignment.Center) {
-                Text(
-                    text = text,
-                    style = textStyle,
-                    color = Color.White.copy(alpha = 0.32f),
-                    textAlign = TextAlign.Center,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = text,
-                    style = textStyle,
-                    color = fillColor,
-                    textAlign = TextAlign.Center,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.drawWithContent {
-                        val clipWidth = size.width * karaokeProgress.coerceIn(0f, 1f)
-                        if (clipWidth > 0f) {
-                            clipRect(left = 0f, top = 0f, right = clipWidth, bottom = size.height) {
-                                this@drawWithContent.drawContent()
-                            }
+            val baseColor = Color.White.copy(alpha = 0.35f)
+            val charCount = text.length
+            val exact = karaokeProgress.coerceIn(0f, 1f) * charCount
+            val coloredCount = floor(exact).toInt()
+            val currentFrac = (exact - coloredCount).coerceIn(0f, 1f)
+            val annotated = remember(text, coloredCount, currentFrac, fillColor, baseColor) {
+                buildAnnotatedString {
+                    for (i in text.indices) {
+                        val color = when {
+                            i < coloredCount -> fillColor
+                            i == coloredCount && currentFrac > 0f -> lerp(baseColor, fillColor, currentFrac)
+                            else -> baseColor
                         }
-                    },
-                )
+                        withStyle(SpanStyle(color = color)) { append(text[i]) }
+                    }
+                }
             }
+            Text(
+                text = annotated,
+                style = textStyle,
+                textAlign = TextAlign.Center,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
         } else {
             Text(
                 text = text,

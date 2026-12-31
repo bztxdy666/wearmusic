@@ -14,8 +14,8 @@ android {
         applicationId = "com.bztxdy.wearmusic"
         minSdk = 30
         targetSdk = 37
-        versionCode = 14
-        versionName = "1.13.0"
+        versionCode = 15
+        versionName = "1.14.0"
     }
 
     buildTypes {
