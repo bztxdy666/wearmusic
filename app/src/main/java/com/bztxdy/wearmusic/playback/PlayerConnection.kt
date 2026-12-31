@@ -3,6 +3,7 @@ package com.bztxdy.wearmusic.playback
 import android.content.ComponentName
 import android.content.Context
 import android.os.Bundle
+import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -161,7 +162,7 @@ class PlayerConnection(context: Context) {
         val duration = c.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: return
         val target = positionMs.coerceIn(0L, duration)
         c.seekTo(target)
-        _state.value = _state.value.copy(positionMs = target)
+        _state.value = _state.value.copy(positionMs = target, positionUpdatedAtMs = SystemClock.elapsedRealtime())
     }
 
     fun seekBy(deltaMs: Long) {
@@ -237,6 +238,7 @@ class PlayerConnection(context: Context) {
                     ) {
                         _state.value = current.copy(
                             positionMs = position,
+                            positionUpdatedAtMs = SystemClock.elapsedRealtime(),
                             durationMs = duration,
                             isPlaying = c.isPlaying,
                             sleepTimerMode = sleepMode,
@@ -272,6 +274,7 @@ class PlayerConnection(context: Context) {
             albumId = albumId,
             durationMs = duration,
             positionMs = c.currentPosition.coerceAtLeast(0L),
+            positionUpdatedAtMs = SystemClock.elapsedRealtime(),
             shuffleEnabled = c.shuffleModeEnabled,
             repeatMode = c.repeatMode,
             hasNext = c.hasNextMediaItem(),

@@ -1,11 +1,10 @@
 package com.bztxdy.wearmusic.ui
 
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,11 +30,15 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -48,10 +51,10 @@ import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.Text
-import com.bztxdy.wearmusic.data.LyricLine
 import com.bztxdy.wearmusic.data.Lyrics
 import com.bztxdy.wearmusic.data.LyricsSource
 import com.bztxdy.wearmusic.data.LyricsVersion
+import com.bztxdy.wearmusic.lyrics.KaraokeTiming
 import com.bztxdy.wearmusic.lyrics.LyricsSync
 import com.bztxdy.wearmusic.playback.PlayerUiState
 import com.bztxdy.wearmusic.ui.components.CircleIconButton
@@ -64,6 +67,7 @@ import com.bztxdy.wearmusic.ui.theme.Primary
 import com.bztxdy.wearmusic.ui.theme.PrimaryContainer
 import com.bztxdy.wearmusic.ui.theme.Scrim
 import com.bztxdy.wearmusic.ui.theme.Tertiary
+import kotlinx.coroutines.delay
 
 /** 歌词列表前面固定有「标题栏 + 来源标签」两项，用于计算自动滚动目标。 */
 private const val LYRICS_HEADER_ITEMS = 2
@@ -72,10 +76,11 @@ private const val LYRICS_HEADER_ITEMS = 2
 private const val ALIGN_PREROLL_MS = 3_000L
 
 /**
- * 歌词页：逐句高亮当前歌词并自动滚动；点按任意一句可跳到该时间点。
- * - 来源行右侧「换版本」：同一首歌匹配到多个歌词版本时（本地 / 内嵌 / LRCLIB / 网易云）可手动切换并记住
- * - 右上角「对准」进入逐句对齐：点选一句（自动跳到句前 3 秒）→ 开唱时按「开始」一步算出偏移
- * - 右上角「校正」：手动 ±0.1 / ±0.5 秒微调
+ * 歌词页：像卡拉OK一样逐字涂色的歌词 + 自动滚动居中。
+ * - 当前句（含同一时间戳的中英双语行）不加任何背景框，用「紫色由左至右涂满」表现进度；已唱完的句子变淡
+ * - 点按任意一句可跳到该时间点
+ * - 来源行右侧「换版本 N」：在本地 / 内嵌 / LRCLIB / 网易云候选版本间切换并记住；自己的本地 .lrc 永远排最前
+ * - 右上角「对准」进入逐句对齐（底部一条紧凑胶囊，不挡歌词）；「校正」手动 ±0.1 / ±0.5 秒微调
  */
 @Composable
 fun LyricsScreen(
@@ -97,11 +102,53 @@ fun LyricsScreen(
     var showVersions by remember { mutableStateOf(false) }
     val lyrics = (state as? LyricsUiState.Loaded)?.lyrics
     val synced = lyrics?.synced == true
+    val allLines = lyrics?.lines.orEmpty()
+
+    // 每 100ms 刷新「此刻播放位置」，让换句更跟手；播放中按经过的真实时间往前推算（不是 0.5 秒一跳）
+    var nowElapsedMs by remember { mutableStateOf(SystemClock.elapsedRealtime()) }
+    LaunchedEffect(playerState.isPlaying) {
+        while (true) {
+            nowElapsedMs = SystemClock.elapsedRealtime()
+            delay(if (playerState.isPlaying) 100L else 500L)
+        }
+    }
+    val estimatedPosMs = LyricsSync.estimatedPosition(
+        positionMs = playerState.positionMs,
+        isPlaying = playerState.isPlaying,
+        updatedAtElapsedMs = playerState.positionUpdatedAtMs,
+        nowElapsedMs = nowElapsedMs,
+        durationMs = playerState.durationMs,
+    )
     val currentLineIndex = if (lyrics != null && synced) {
-        LyricsSync.indexAt(lyrics, playerState.positionMs, offsetMs)
+        LyricsSync.indexAt(lyrics, estimatedPosMs, offsetMs)
     } else {
         -1
     }
+    // 当前时间戳（同一时间戳的多行=中英双语一组，一起高亮、一起涂色）
+    val currentTimeMs: Long? = if (synced && currentLineIndex >= 0) {
+        allLines.getOrNull(currentLineIndex)?.timeMs
+    } else {
+        null
+    }
+    val currentGroupFirstIndex = if (currentTimeMs != null) {
+        allLines.indexOfFirst { it.timeMs == currentTimeMs }
+    } else {
+        -1
+    }
+    val fillEndMs = if (currentTimeMs != null) {
+        val group = allLines.filter { it.timeMs == currentTimeMs }
+        val nextDistinct = allLines.firstOrNull { it.timeMs != null && it.timeMs > currentTimeMs }?.timeMs
+        KaraokeTiming.fillEndMs(group, nextDistinct)
+    } else {
+        0L
+    }
+    val karaokeProgress = rememberKaraokeProgress(
+        active = currentTimeMs != null && !alignMode,
+        startMs = currentTimeMs ?: 0L,
+        endMs = fillEndMs,
+        playerState = playerState,
+        offsetMs = offsetMs,
+    )
 
     // 切歌/切歌词版本/歌词变了：退出对齐模式并清空选中
     LaunchedEffect(lyrics) {
@@ -112,10 +159,10 @@ fun LyricsScreen(
     BackHandler(enabled = alignMode) { alignMode = false }
     BackHandler(enabled = showAdjuster) { showAdjuster = false }
 
-    // 当前行变化时自动滚动到屏幕中央（对齐模式下不自动滚动，避免把用户选中的句子滚走）
-    LaunchedEffect(currentLineIndex, lyrics, alignMode) {
-        if (!alignMode && lyrics != null && lyrics.synced && currentLineIndex >= 0) {
-            listState.animateScrollToItem(currentLineIndex + LYRICS_HEADER_ITEMS)
+    // 当前句变化时自动滚动到屏幕中央（对齐模式下不自动滚动，避免把用户选中的句子滚走）
+    LaunchedEffect(currentGroupFirstIndex, lyrics, alignMode) {
+        if (!alignMode && currentGroupFirstIndex >= 0) {
+            listState.animateScrollToItem(currentGroupFirstIndex + LYRICS_HEADER_ITEMS)
         }
     }
 
@@ -126,7 +173,7 @@ fun LyricsScreen(
                 modifier = Modifier.fillMaxSize(),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 contentPadding = contentPadding,
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 item(key = "header") {
                     Row(
@@ -177,7 +224,7 @@ fun LyricsScreen(
                                 imageVector = Icons.Rounded.TrackChanges,
                                 contentDescription = "逐句对齐",
                                 onClick = {
-                                    selectedIndex = currentLineIndex
+                                    selectedIndex = currentGroupFirstIndex
                                     alignMode = true
                                 },
                                 size = 30.dp,
@@ -287,20 +334,23 @@ fun LyricsScreen(
                         val lines = state.lyrics.lines
                         items(count = lines.size, key = { "line-$it" }) { index ->
                             val line = lines[index]
+                            val lineTime = line.timeMs
+                            val isCurrentLine = synced && currentTimeMs != null && lineTime == currentTimeMs
+                            val isPastLine = synced && currentTimeMs != null && lineTime != null && lineTime < currentTimeMs
                             LyricLineItem(
-                                line = line,
-                                synced = state.lyrics.synced,
-                                isCurrent = state.lyrics.synced && index == currentLineIndex,
-                                isPast = state.lyrics.synced && currentLineIndex >= 0 && index < currentLineIndex,
+                                text = line.text,
+                                clickable = synced && lineTime != null,
+                                isCurrent = isCurrentLine,
+                                isPast = isPastLine,
                                 selected = alignMode && index == selectedIndex,
                                 aligning = alignMode,
+                                karaokeProgress = if (isCurrentLine) karaokeProgress else 0f,
                                 onClick = {
                                     if (alignMode) {
-                                        val time = line.timeMs
-                                        if (time != null) {
+                                        if (lineTime != null) {
                                             selectedIndex = index
                                             // 选句后直接把音乐带到这句开口前 3 秒，方便马上预听
-                                            onSeek((time + offsetMs - ALIGN_PREROLL_MS).coerceAtLeast(0L))
+                                            onSeek((lineTime + offsetMs - ALIGN_PREROLL_MS).coerceAtLeast(0L))
                                         }
                                     } else {
                                         LyricsSync.seekTarget(line, offsetMs)?.let(onSeek)
@@ -364,8 +414,43 @@ fun LyricsScreen(
 }
 
 /**
+ * 当前句的逐字涂色进度（0..1）：逐帧读取「估算的此刻播放位置」，让紫色从左到右平滑涂满整句。
+ * 同一时间戳的多行（中英双语）共用同一个进度，一起涂色。
+ */
+@Composable
+private fun rememberKaraokeProgress(
+    active: Boolean,
+    startMs: Long,
+    endMs: Long,
+    playerState: PlayerUiState,
+    offsetMs: Long,
+): Float {
+    var progress by remember { mutableStateOf(0f) }
+    val latestPlayer by rememberUpdatedState(playerState)
+    LaunchedEffect(active, startMs, endMs, offsetMs, playerState.isPlaying) {
+        if (!active) {
+            progress = 0f
+            return@LaunchedEffect
+        }
+        while (true) {
+            val p = latestPlayer
+            val now = SystemClock.elapsedRealtime()
+            val pos = LyricsSync.estimatedPosition(
+                positionMs = p.positionMs,
+                isPlaying = p.isPlaying,
+                updatedAtElapsedMs = p.positionUpdatedAtMs,
+                nowElapsedMs = now,
+                durationMs = p.durationMs,
+            )
+            progress = KaraokeTiming.progress(pos, offsetMs, startMs, endMs)
+            withFrameMillis { }
+        }
+    }
+    return progress
+}
+
+/**
  * 逐句对齐的紧凑控制条：贴在屏幕底部的一条胶囊，只含「开始 / −0.1 / +0.1」三个按钮。
- * 操作：点选一句（自动跳到句前 3 秒）→ 等唱到开口时按「开始」→ 偏移立即生效并保存；偏早按 −0.1，偏晚按 +0.1。
  */
 @Composable
 private fun AlignControls(
@@ -496,7 +581,7 @@ private fun VersionSheet(
 }
 
 /**
- * 歌词校正面板：以 0.1 秒步长微调歌词相对音乐的偏移，实时显示校正后高亮的歌词行。
+ * 歌词校正面板：以 0.5 秒步长微调歌词相对音乐的偏移，实时显示校正后高亮的歌词行。
  */
 @Composable
 private fun LyricsOffsetPanel(
@@ -594,65 +679,79 @@ private fun OffsetStepButton(label: String, size: Dp = 36.dp, onClick: () -> Uni
     }
 }
 
+/**
+ * 一行歌词：没有背景框、没有边框。
+ * - 当前句：底层是暗色未唱部分，上层是亮紫色已唱部分，按 [karaokeProgress] 从左到右裁切 → 逐字涂色效果
+ * - 已唱过的句子变淡，未唱的句子稍亮
+ */
 @Composable
 private fun LyricLineItem(
-    line: LyricLine,
-    synced: Boolean,
+    text: String,
+    clickable: Boolean,
     isCurrent: Boolean,
     isPast: Boolean,
     selected: Boolean,
     aligning: Boolean,
+    karaokeProgress: Float,
     onClick: () -> Unit,
 ) {
-    val clickable = synced && line.timeMs != null
-    val active = synced && isCurrent
-    val shape = RoundedCornerShape(18.dp)
-    // 当前句：白色粗体大字 + 紫色高亮底块（带过渡动画）；对齐模式下选中的目标句带粉色描边
-    val highlight by animateColorAsState(
-        targetValue = if (active) PrimaryContainer.copy(alpha = 0.95f) else Color.Transparent,
-        animationSpec = tween(200),
-        label = "lyric-highlight",
-    )
-    val borderColor by animateColorAsState(
-        targetValue = if (selected) Tertiary else Color.Transparent,
-        animationSpec = tween(150),
-        label = "lyric-select-border",
-    )
-    val verticalPadding by animateDpAsState(
-        targetValue = if (active || selected) 8.dp else 4.dp,
-        animationSpec = tween(200),
-        label = "lyric-padding",
-    )
+    val active = isCurrent
     val color = when {
-        selected -> Color.White
-        !synced -> Color.White.copy(alpha = 0.92f)
-        active -> Color.White
+        selected -> Tertiary
+        active -> Color.Transparent // 当前句用双层文本绘制
         aligning -> Color.White.copy(alpha = 0.72f)
-        isPast -> Color.White.copy(alpha = 0.28f)
-        else -> Color.White.copy(alpha = 0.42f)
+        isPast -> Color.White.copy(alpha = 0.26f)
+        else -> Color.White.copy(alpha = 0.46f)
     }
     val textStyle = if (active || selected) {
-        MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+        MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
     } else {
         MaterialTheme.typography.bodySmall
     }
+    val verticalPadding by animateDpAsState(
+        targetValue = if (active || selected) 6.dp else 3.dp,
+        animationSpec = tween(160),
+        label = "lyric-padding",
+    )
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 4.dp),
+            .padding(horizontal = 8.dp)
+            .clickable(enabled = clickable, role = Role.Button, onClick = onClick)
+            .padding(vertical = verticalPadding),
         contentAlignment = Alignment.Center,
     ) {
-        Box(
-            modifier = Modifier
-                .clip(shape)
-                .background(highlight)
-                .border(width = 2.dp, color = borderColor, shape = shape)
-                .clickable(enabled = clickable, role = Role.Button, onClick = onClick)
-                .padding(horizontal = 12.dp, vertical = verticalPadding),
-            contentAlignment = Alignment.Center,
-        ) {
+        if (active) {
+            val fillColor = if (selected) Tertiary else Primary
+            Box(contentAlignment = Alignment.Center) {
+                Text(
+                    text = text,
+                    style = textStyle,
+                    color = Color.White.copy(alpha = 0.32f),
+                    textAlign = TextAlign.Center,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = text,
+                    style = textStyle,
+                    color = fillColor,
+                    textAlign = TextAlign.Center,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.drawWithContent {
+                        val clipWidth = size.width * karaokeProgress.coerceIn(0f, 1f)
+                        if (clipWidth > 0f) {
+                            clipRect(left = 0f, top = 0f, right = clipWidth, bottom = size.height) {
+                                this@drawWithContent.drawContent()
+                            }
+                        }
+                    },
+                )
+            }
+        } else {
             Text(
-                text = line.text,
+                text = text,
                 style = textStyle,
                 color = color,
                 textAlign = TextAlign.Center,

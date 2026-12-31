@@ -112,8 +112,8 @@ class LyricsRepository(context: Context) {
                 .sortedByDescending { it.second }
             for ((name, score) in matched) {
                 if (!seen.add(name)) continue
-                val text = runCatching { File(dir, name).readText(Charsets.UTF_8) }.getOrNull() ?: continue
-                val lyrics = LrcParser.parse(text, LyricsSource.LOCAL_FILE) ?: continue
+                val bytes = runCatching { File(dir, name).readBytes() }.getOrNull() ?: continue
+                val lyrics = LrcParser.parse(LyricsText.decode(bytes), LyricsSource.LOCAL_FILE) ?: continue
                 out += LyricsCandidate("local:$name", LyricsSource.LOCAL_FILE, "本地 · $name", lyrics, score)
                 if (out.size >= MAX_LOCAL_VERSIONS) return out
             }
@@ -146,7 +146,8 @@ class LyricsRepository(context: Context) {
         val key = choiceStore.getString(mediaKey, null) ?: return null
         val file = chosenFile(song)
         if (!file.isFile) return null
-        val text = runCatching { file.readText(Charsets.UTF_8) }.getOrNull() ?: return null
+        val bytes = runCatching { file.readBytes() }.getOrNull() ?: return null
+        val text = LyricsText.decode(bytes)
         val label = choiceStore.getString("label:$mediaKey", "已保存版本").orEmpty()
         val sourceName = choiceStore.getString("source:$mediaKey", null)
         val source = sourceName?.let { runCatching { LyricsSource.valueOf(it) }.getOrNull() }
@@ -357,7 +358,7 @@ class LyricsRepository(context: Context) {
         const val LRCLIB_BASE = "https://lrclib.net"
         const val NETEASE_BASE = "https://music.163.com"
         const val KEY_EMBEDDED = "embedded"
-        const val USER_AGENT = "WearMusic/1.7.0 (https://github.com/bztxdy666/wearmusic)"
+        const val USER_AGENT = "WearMusic/1.8.0 (https://github.com/bztxdy666/wearmusic)"
         const val CONNECT_TIMEOUT_MS = 6_000
         const val READ_TIMEOUT_MS = 8_000
         const val MAX_VERSIONS = 6

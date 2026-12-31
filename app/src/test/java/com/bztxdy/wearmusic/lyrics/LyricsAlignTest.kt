@@ -33,6 +33,16 @@ class LyricsAlignTest {
     }
 
     @Test
+    fun estimatedPositionExtrapolatesOnlyWhilePlaying() {
+        // 播放中：采样在 100000ms 时刻为 5000ms，300ms 后应推算到 5300ms
+        assertEquals(5_300L, LyricsSync.estimatedPosition(5_000L, true, 100_000L, 100_300L, 0L))
+        // 暂停：位置不动
+        assertEquals(5_000L, LyricsSync.estimatedPosition(5_000L, false, 100_000L, 100_300L, 0L))
+        // 不超过总时长
+        assertEquals(9_000L, LyricsSync.estimatedPosition(8_900L, true, 100_000L, 101_000L, 9_000L))
+    }
+
+    @Test
     fun tapAlignWithPausedPositionDoesNotSubtractReaction() {
         // 暂停时按在准确位置（60.5s）不加反应补偿 → +0.5s
         assertEquals(500L, LyricsSync.alignedOffset(60_500L, 60_000L, reactionMs = 0L))

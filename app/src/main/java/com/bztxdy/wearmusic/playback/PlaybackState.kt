@@ -15,6 +15,8 @@ data class PlayerUiState(
     val albumId: Long = 0L,
     val durationMs: Long = 0L,
     val positionMs: Long = 0L,
+    /** [positionMs] 采样时的 SystemClock.elapsedRealtime()，用于播放中平滑推算实时位置（逐字歌词涂色）。 */
+    val positionUpdatedAtMs: Long = 0L,
     val shuffleEnabled: Boolean = false,
     val repeatMode: Int = Player.REPEAT_MODE_OFF,
     val hasNext: Boolean = false,

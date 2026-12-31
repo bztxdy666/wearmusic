@@ -45,6 +45,23 @@ object LyricsSync {
      * 正确偏移 = 按下时的播放位置 − 该句歌词时间 − 人的按键反应延迟 [reactionMs]，再吸附到 0.1 秒步长并限制范围。
      * 例：歌词时间 60.0s，歌曲真实在 60.5s 开唱，用户 60.75s 按下（延迟 0.25s）→ 得 +0.5s。
      */
+    /**
+     * 估算「此刻」的播放位置：状态里的 [positionMs] 是 [updatedAtElapsedMs] 采样时的值，
+     * 播放中按经过的真实时间往前推，暂停时保持不动（用于让逐字歌词涂色 60fps 平滑推进）。
+     */
+    fun estimatedPosition(
+        positionMs: Long,
+        isPlaying: Boolean,
+        updatedAtElapsedMs: Long,
+        nowElapsedMs: Long,
+        durationMs: Long,
+    ): Long {
+        if (!isPlaying || updatedAtElapsedMs <= 0L) return positionMs.coerceAtLeast(0L)
+        val elapsed = (nowElapsedMs - updatedAtElapsedMs).coerceAtLeast(0L)
+        val est = positionMs + elapsed
+        return if (durationMs > 0L) est.coerceAtMost(durationMs) else est
+    }
+
     fun alignedOffset(
         tapPositionMs: Long,
         lineTimeMs: Long,
