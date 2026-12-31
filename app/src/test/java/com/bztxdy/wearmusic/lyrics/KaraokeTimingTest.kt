@@ -93,4 +93,22 @@ class KaraokeTimingTest {
         assertEquals(15_000L, enEnd)
         assertTrue(zhEnd > zhStart && enEnd > enStart)
     }
+
+    @Test
+    fun activeLineIndexWalksLineByLineInsideGroup() {
+        val timing = KaraokeTiming.groupTiming(
+            listOf(LyricLine(10_000L, "故事的小黄花"), LyricLine(10_000L, "The little yellow flower of the story")),
+            nextDistinctStartMs = 15_000L,
+        )
+        val windows = timing.lineWindows
+        assertEquals(0, KaraokeTiming.activeLineIndex(windows, 10_000L, 0L))
+        assertEquals(0, KaraokeTiming.activeLineIndex(windows, windows[0].second - 1, 0L))
+        assertEquals(1, KaraokeTiming.activeLineIndex(windows, windows[0].second, 0L))
+        assertEquals(1, KaraokeTiming.activeLineIndex(windows, 14_999L, 0L))
+        assertEquals(1, KaraokeTiming.activeLineIndex(windows, 15_000L, 0L))
+        // 偏移：歌词提前 1 秒（offset=-1000）表示同样播放位置下歌词跑得更靠后
+        assertEquals(0, KaraokeTiming.activeLineIndex(windows, 10_500L, -1_000L))
+        assertEquals(1, KaraokeTiming.activeLineIndex(windows, 12_600L, -1_000L))
+        assertEquals(-1, KaraokeTiming.activeLineIndex(emptyList(), 10_000L, 0L))
+    }
 }

@@ -146,6 +146,18 @@ fun LyricsScreen(
         }
     }
 
+    // 同一时间戳的多行（中英双语）也是一行一行涂：算出此刻正在涂的那一行（组内下标），只有它是「当前句」
+    val activeLineIndex = if (currentGroupFirstIndex >= 0 && groupTiming != null) {
+        val idxInGroup = KaraokeTiming.activeLineIndex(
+            windows = groupTiming.lineWindows.orEmpty(),
+            positionMs = estimatedPosMs,
+            offsetMs = offsetMs,
+        )
+        if (idxInGroup >= 0) currentGroupFirstIndex + idxInGroup else currentGroupFirstIndex
+    } else {
+        -1
+    }
+
     // 切歌/切歌词版本/歌词变了：退出对齐模式并清空选中
     LaunchedEffect(lyrics) {
         alignMode = false
@@ -156,9 +168,9 @@ fun LyricsScreen(
     BackHandler(enabled = showAdjuster) { showAdjuster = false }
 
     // 当前句变化时自动滚动到屏幕中央（对齐模式下不自动滚动，避免把用户选中的句子滚走）
-    LaunchedEffect(currentGroupFirstIndex, lyrics, alignMode) {
-        if (!alignMode && currentGroupFirstIndex >= 0) {
-            listState.animateScrollToItem(currentGroupFirstIndex + LYRICS_HEADER_ITEMS)
+    LaunchedEffect(activeLineIndex, lyrics, alignMode) {
+        if (!alignMode && activeLineIndex >= 0) {
+            listState.animateScrollToItem(activeLineIndex + LYRICS_HEADER_ITEMS)
         }
     }
 
@@ -315,8 +327,12 @@ fun LyricsScreen(
                                     modifier = Modifier.weight(1f),
                                 )
                                 if (!alignMode) {
-                                    // 有本地歌词候选且当前用的不是本地 → 一键切回本地
-                                    val localVersion = state.versions.firstOrNull { it.key.startsWith("local:") }
+                                    // 本地歌词 = 本地 .lrc 文件 或 音频内嵌歌词；当前用的不是本地 → 一键切回本地
+                                    val localVersion = state.versions.firstOrNull {
+                                        it.key.startsWith("local:") && it.label.startsWith("本地 · ")
+                                    } ?: state.versions.firstOrNull {
+                                        it.key.startsWith("local:") || it.key == "embedded"
+                                    }
                                     if (localVersion != null && state.selectedKey != localVersion.key) {
                                         Spacer(Modifier.width(4.dp))
                                         PillButton(
@@ -345,13 +361,9 @@ fun LyricsScreen(
                         items(count = lines.size, key = { "line-$it" }) { index ->
                             val line = lines[index]
                             val lineTime = line.timeMs
-                            val isCurrentLine = synced && currentTimeMs != null && lineTime == currentTimeMs
-                            val isPastLine = synced && currentTimeMs != null && lineTime != null && lineTime < currentTimeMs
-                            val inGroupIndex = if (isCurrentLine && currentGroupFirstIndex >= 0) {
-                                index - currentGroupFirstIndex
-                            } else {
-                                -1
-                            }
+                            // 严格一行一行：只有正在涂的那一行是「当前句」（放大 + 涂色），同组另一行排队等它涂完
+                            val isCurrentLine = synced && activeLineIndex >= 0 && index == activeLineIndex
+                            val isPastLine = synced && activeLineIndex >= 0 && index < activeLineIndex
                             LyricLineItem(
                                 text = line.text,
                                 clickable = synced && lineTime != null,
@@ -359,7 +371,11 @@ fun LyricsScreen(
                                 isPast = isPastLine,
                                 selected = alignMode && index == selectedIndex,
                                 aligning = alignMode,
-                                karaokeWindow = groupTiming?.lineWindows?.getOrNull(inGroupIndex),
+                                karaokeWindow = if (isCurrentLine && currentGroupFirstIndex >= 0) {
+                                    groupTiming?.lineWindows?.getOrNull(index - currentGroupFirstIndex)
+                                } else {
+                                    null
+                                },
                                 playerState = playerState,
                                 offsetMs = offsetMs,
                                 onClick = {

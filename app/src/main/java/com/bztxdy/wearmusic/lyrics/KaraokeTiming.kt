@@ -62,6 +62,19 @@ object KaraokeTiming {
         return GroupTiming(start, start + window, windows)
     }
 
+    /**
+     * 当前正在涂色的行（组内下标）：[positionMs] 减 [offsetMs] 落在哪一行的涂色时间窗里就返回哪一行；
+     * 全部涂完后返回最后一行；组内时间窗首尾相接，任何时刻只有一行在涂。
+     */
+    fun activeLineIndex(windows: List<Pair<Long, Long>>, positionMs: Long, offsetMs: Long): Int {
+        if (windows.isEmpty()) return -1
+        val pos = positionMs - offsetMs
+        for (i in windows.indices) {
+            if (pos < windows[i].second) return i
+        }
+        return windows.lastIndex
+    }
+
     /** 涂色进度 0..1：[positionMs] 减去校正偏移 [offsetMs] 后相对 [startMs, endMs] 的比例。 */
     fun progress(positionMs: Long, offsetMs: Long, startMs: Long, endMs: Long): Float {
         if (endMs <= startMs) return if (positionMs - offsetMs >= startMs) 1f else 0f
