@@ -70,6 +70,7 @@ fun MusicApp(viewModel: MusicViewModel) {
     val error by viewModel.error.collectAsStateWithLifecycle()
     val playerState by viewModel.playerState.collectAsStateWithLifecycle()
     val lyricsState by viewModel.lyricsState.collectAsStateWithLifecycle()
+    val lyricsOffsetMs by viewModel.lyricsOffsetMs.collectAsStateWithLifecycle()
 
     var screen by rememberSaveable { mutableStateOf(Screen.LIST) }
 
@@ -95,9 +96,12 @@ fun MusicApp(viewModel: MusicViewModel) {
             LyricsScreen(
                 state = lyricsState,
                 playerState = playerState,
+                offsetMs = lyricsOffsetMs,
                 onBack = { screen = Screen.PLAYER },
                 onRetry = { viewModel.loadLyrics(forceRefresh = true) },
                 onSeek = viewModel::seekTo,
+                onAdjustOffset = viewModel::adjustLyricsOffset,
+                onResetOffset = viewModel::resetLyricsOffset,
             )
         } else if (screen == Screen.PLAYER && playerState.currentMediaId != null) {
             BackHandler { screen = Screen.LIST }

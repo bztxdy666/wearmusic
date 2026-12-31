@@ -1,7 +1,10 @@
 package com.bztxdy.wearmusic.ui
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -11,12 +14,18 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lyrics
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -34,6 +43,7 @@ import androidx.wear.compose.material3.Text
 import com.bztxdy.wearmusic.data.LyricLine
 import com.bztxdy.wearmusic.data.Lyrics
 import com.bztxdy.wearmusic.data.LyricsSource
+import com.bztxdy.wearmusic.lyrics.LyricsSync
 import com.bztxdy.wearmusic.playback.PlayerUiState
 import com.bztxdy.wearmusic.ui.components.CircleIconButton
 import com.bztxdy.wearmusic.ui.components.PillButton
@@ -47,20 +57,30 @@ private const val LYRICS_HEADER_ITEMS = 2
 
 /**
  * 歌词页：逐句高亮当前歌词并自动滚动；点按任意一句可跳到该时间点。
- * 支持同步（LRC）歌词与纯文本歌词。
+ * 支持同步（LRC）歌词与纯文本歌词；同步歌词可用偏移校正对齐音乐（0.1 秒步长，按歌曲保存）。
  */
 @Composable
 fun LyricsScreen(
     state: LyricsUiState,
     playerState: PlayerUiState,
+    offsetMs: Long,
     onBack: () -> Unit,
     onRetry: () -> Unit,
     onSeek: (Long) -> Unit,
+    onAdjustOffset: (Long) -> Unit,
+    onResetOffset: () -> Unit,
 ) {
     val listState = rememberScalingLazyListState()
+    var showAdjuster by remember { mutableStateOf(false) }
     val lyrics = (state as? LyricsUiState.Loaded)?.lyrics
     val synced = lyrics?.synced == true
-    val currentLineIndex = if (lyrics != null && synced) lyrics.indexAt(playerState.positionMs) else -1
+    val currentLineIndex = if (lyrics != null && synced) {
+        LyricsSync.indexAt(lyrics, playerState.positionMs, offsetMs)
+    } else {
+        -1
+    }
+
+    BackHandler(enabled = showAdjuster) { showAdjuster = false }
 
     // 当前行变化时自动滚动到屏幕中央（初始进入时如果已经播到中途也会定位过去）
     LaunchedEffect(currentLineIndex, lyrics) {
@@ -69,6 +89,7 @@ fun LyricsScreen(
         }
     }
 
+    Box(modifier = Modifier.fillMaxSize()) {
     ScreenScaffold(scrollState = listState) { contentPadding ->
         ScalingLazyColumn(
             state = listState,
@@ -105,6 +126,17 @@ fun LyricsScreen(
                             color = Muted,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (synced) {
+                        Spacer(Modifier.width(6.dp))
+                        CircleIconButton(
+                            imageVector = Icons.Rounded.Tune,
+                            contentDescription = "歌词校正",
+                            onClick = { showAdjuster = true },
+                            size = 30.dp,
+                            containerColor = if (offsetMs != 0L) Mint else Panel,
+                            contentColor = if (offsetMs != 0L) OnMint else Mint,
                         )
                     }
                 }
@@ -177,7 +209,12 @@ fun LyricsScreen(
                 is LyricsUiState.Loaded -> {
                     item(key = "source") {
                         Text(
-                            text = sourceLabel(state.lyrics),
+                            text = buildString {
+                                append(sourceLabel(state.lyrics))
+                                if (offsetMs != 0L) {
+                                    append(" · 校正 ").append(LyricsSync.formatOffset(offsetMs))
+                                }
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = Mint.copy(alpha = 0.85f),
                         )
@@ -190,7 +227,7 @@ fun LyricsScreen(
                             synced = state.lyrics.synced,
                             isCurrent = state.lyrics.synced && index == currentLineIndex,
                             isPast = state.lyrics.synced && currentLineIndex >= 0 && index < currentLineIndex,
-                            onClick = { line.timeMs?.let(onSeek) },
+                            onClick = { LyricsSync.seekTarget(line, offsetMs)?.let(onSeek) },
                         )
                     }
                     item(key = "retry") {
@@ -205,6 +242,116 @@ fun LyricsScreen(
                 }
             }
         }
+    }
+
+        if (showAdjuster && lyrics != null) {
+            LyricsOffsetPanel(
+                offsetMs = offsetMs,
+                currentLine = lyrics.lines.getOrNull(currentLineIndex)?.text,
+                onAdjust = onAdjustOffset,
+                onReset = onResetOffset,
+                onClose = { showAdjuster = false },
+            )
+        }
+    }
+}
+
+/**
+ * 歌词校正面板：以 0.1 秒步长微调歌词相对音乐的偏移，实时显示校正后高亮的歌词行。
+ */
+@Composable
+private fun LyricsOffsetPanel(
+    offsetMs: Long,
+    currentLine: String?,
+    onAdjust: (Long) -> Unit,
+    onReset: () -> Unit,
+    onClose: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xEE0B1116)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = "歌词校正",
+                style = MaterialTheme.typography.labelMedium,
+                color = Mint,
+            )
+            Text(
+                text = LyricsSync.formatOffset(offsetMs),
+                style = MaterialTheme.typography.titleMedium,
+                color = Color.White,
+            )
+            Text(
+                text = currentLine ?: "等待歌词…",
+                style = MaterialTheme.typography.bodySmall,
+                color = Mint,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                OffsetStepButton("−0.5", onClick = { onAdjust(-LyricsSync.STEP_COARSE_MS) })
+                OffsetStepButton("−0.1", onClick = { onAdjust(-LyricsSync.STEP_FINE_MS) })
+                OffsetStepButton("+0.1", onClick = { onAdjust(LyricsSync.STEP_FINE_MS) })
+                OffsetStepButton("+0.5", onClick = { onAdjust(LyricsSync.STEP_COARSE_MS) })
+            }
+            Text(
+                text = "歌词比声音快 → 点 + 延后；比声音慢 → 点 − 提前。每步 0.1 秒，按歌曲记住。",
+                style = MaterialTheme.typography.labelSmall,
+                color = Muted,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                PillButton(
+                    text = "重置",
+                    onClick = onReset,
+                    containerColor = Panel,
+                    contentColor = Color.White,
+                )
+                PillButton(
+                    text = "完成",
+                    onClick = onClose,
+                    containerColor = Mint,
+                    contentColor = OnMint,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun OffsetStepButton(label: String, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(36.dp)
+            .clip(CircleShape)
+            .background(Panel)
+            .clickable(role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = Color.White,
+            maxLines = 1,
+        )
     }
 }
 

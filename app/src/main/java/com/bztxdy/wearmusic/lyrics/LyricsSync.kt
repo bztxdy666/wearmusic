@@ -1,0 +1,39 @@
+package com.bztxdy.wearmusic.lyrics
+
+import com.bztxdy.wearmusic.data.LyricLine
+import com.bztxdy.wearmusic.data.Lyrics
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToLong
+
+/**
+ * 歌词与音乐的同步偏移校正。
+ *
+ * [offsetMs] > 0 表示歌词整体延后显示（歌词跑得比声音快时增大），< 0 表示提前。
+ * 校正以 0.1 秒为最小步长：即使原始误差达到 0.4 秒，取最接近的 0.1 秒步长后残差也不超过 0.05 秒。
+ */
+object LyricsSync {
+    const val STEP_FINE_MS = 100L
+    const val STEP_COARSE_MS = 500L
+    const val MAX_OFFSET_MS = 30_000L
+
+    fun clamp(offsetMs: Long): Long = offsetMs.coerceIn(-MAX_OFFSET_MS, MAX_OFFSET_MS)
+
+    /** 应用偏移后，[positionMs] 时刻应高亮的行下标。 */
+    fun indexAt(lyrics: Lyrics, positionMs: Long, offsetMs: Long): Int =
+        lyrics.indexAt(positionMs - offsetMs)
+
+    /** 点按某句歌词时实际要跳转到的播放位置（歌词时间 + 偏移）。 */
+    fun seekTarget(line: LyricLine, offsetMs: Long): Long? =
+        line.timeMs?.let { (it + offsetMs).coerceAtLeast(0L) }
+
+    fun formatOffset(offsetMs: Long): String {
+        if (offsetMs == 0L) return "0.0s"
+        val sign = if (offsetMs > 0) "+" else "-"
+        return String.format(Locale.US, "%s%.1fs", sign, abs(offsetMs) / 1000.0)
+    }
+
+    /** 把误差吸附到最接近的 0.1 秒步长，得到应设置的校正值。 */
+    fun snapToStep(errorMs: Long): Long =
+        (errorMs / STEP_FINE_MS.toDouble()).roundToLong() * STEP_FINE_MS
+}

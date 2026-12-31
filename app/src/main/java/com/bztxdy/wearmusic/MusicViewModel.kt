@@ -7,7 +7,9 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.bztxdy.wearmusic.data.MusicRepository
 import com.bztxdy.wearmusic.data.Song
+import com.bztxdy.wearmusic.lyrics.LyricsOffsetStore
 import com.bztxdy.wearmusic.lyrics.LyricsRepository
+import com.bztxdy.wearmusic.lyrics.LyricsSync
 import com.bztxdy.wearmusic.playback.PlayerConnection
 import com.bztxdy.wearmusic.playback.PlayerUiState
 import com.bztxdy.wearmusic.ui.LyricsUiState
@@ -21,6 +23,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository = MusicRepository(application)
     private val lyricsRepository = LyricsRepository(application)
+    private val lyricsOffsetStore = LyricsOffsetStore(application)
     private val connection = PlayerConnection(application)
 
     val playerState: StateFlow<PlayerUiState> = connection.state
@@ -28,8 +31,13 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private val _lyricsState = MutableStateFlow<LyricsUiState>(LyricsUiState.Idle)
     val lyricsState: StateFlow<LyricsUiState> = _lyricsState.asStateFlow()
 
+    /** 当前歌曲的歌词校正偏移（毫秒，正数 = 歌词延后显示），按歌曲持久化。 */
+    private val _lyricsOffsetMs = MutableStateFlow(0L)
+    val lyricsOffsetMs: StateFlow<Long> = _lyricsOffsetMs.asStateFlow()
+
     private var lyricsJob: Job? = null
     private var lyricsRequestKey: String? = null
+    private var lyricsOffsetKey: String? = null
 
     private val _songs = MutableStateFlow<List<Song>>(emptyList())
     val songs: StateFlow<List<Song>> = _songs.asStateFlow()
@@ -95,6 +103,11 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     fun loadLyrics(forceRefresh: Boolean = false) {
         val st = connection.state.value
         val mediaId = st.currentMediaId ?: return
+        // 切歌时恢复该歌曲上次保存的校正偏移
+        if (lyricsOffsetKey != mediaId) {
+            lyricsOffsetKey = mediaId
+            _lyricsOffsetMs.value = lyricsOffsetStore.get(mediaId)
+        }
         val requestKey = "$mediaId|$forceRefresh"
         if (lyricsRequestKey == requestKey) return
         val song = currentSong(st, mediaId) ?: return
@@ -114,6 +127,23 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             // 记住已完成，避免回到歌词页时重复请求（用户仍可点「重新识别」）
             lyricsRequestKey = "$mediaId|false"
         }
+    }
+
+    /** 微调当前歌曲的歌词偏移：[deltaMs] 正数延后歌词，负数提前歌词，立即生效并保存。 */
+    fun adjustLyricsOffset(deltaMs: Long) {
+        val mediaId = connection.state.value.currentMediaId ?: return
+        val updated = LyricsSync.clamp(_lyricsOffsetMs.value + deltaMs)
+        if (updated == _lyricsOffsetMs.value) return
+        _lyricsOffsetMs.value = updated
+        lyricsOffsetStore.set(mediaId, updated)
+    }
+
+    /** 清除当前歌曲的歌词校正偏移。 */
+    fun resetLyricsOffset() {
+        val mediaId = connection.state.value.currentMediaId ?: return
+        if (_lyricsOffsetMs.value == 0L) return
+        _lyricsOffsetMs.value = 0L
+        lyricsOffsetStore.set(mediaId, 0L)
     }
 
     private fun currentSong(st: PlayerUiState, mediaId: String): Song? {
