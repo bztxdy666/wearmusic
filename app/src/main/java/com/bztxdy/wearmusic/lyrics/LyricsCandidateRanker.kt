@@ -23,6 +23,9 @@ object LyricsCandidateRanker {
     /** 低于这个分数认为不是同一首歌，宁可不显示也不贴错词。 */
     const val MIN_SCORE = 110
 
+    /** score() 返回该值表示歌名完全对不上（不是同一首歌）。 */
+    const val NO_MATCH = -1_000_000
+
     private val PLACEHOLDER_ARTISTS: Set<String> = listOf(
         "未知艺术家", "未命名艺术家", "未知歌手", "未知", "未知艺人", "歌手", "艺术家",
         "unknown", "unknown artist", "unknownartist", "<unknown>", "artist",
@@ -35,18 +38,18 @@ object LyricsCandidateRanker {
         return normalized.isEmpty() || normalized in PLACEHOLDER_ARTISTS
     }
 
-    /** 给候选打分；歌名完全对不上返回 -1。 */
+    /** 给候选打分；歌名完全对不上返回 [NO_MATCH]。 */
     fun score(candidate: Candidate, title: String, artist: String, durationMs: Long): Int {
-        if (!candidate.hasLyrics) return -1
+        if (!candidate.hasLyrics) return NO_MATCH
         val wantTitle = LyricsMatcher.normalize(title)
         val candTitle = LyricsMatcher.normalize(candidate.trackName)
-        if (wantTitle.isEmpty() || candTitle.isEmpty()) return -1
+        if (wantTitle.isEmpty() || candTitle.isEmpty()) return NO_MATCH
 
         val titleScore = when {
             candTitle == wantTitle -> 100
             wantTitle.length >= 2 && candTitle.contains(wantTitle) -> 55
             candTitle.length >= 2 && wantTitle.contains(candTitle) -> 50
-            else -> return -1
+            else -> return NO_MATCH
         }
         var total = titleScore
         val artistUnknown = isUnknownArtist(artist)

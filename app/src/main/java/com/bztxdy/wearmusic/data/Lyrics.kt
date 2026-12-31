@@ -33,3 +33,9 @@ data class Lyrics(
         return result
     }
 }
+
+/** 供界面展示的歌词版本条目（同一首歌可能有多个匹配结果，可由用户切换）。 */
+data class LyricsVersion(
+    val key: String,
+    val label: String,
+)

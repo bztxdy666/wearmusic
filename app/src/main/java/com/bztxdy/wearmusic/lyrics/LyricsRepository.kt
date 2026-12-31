@@ -16,19 +16,37 @@ import java.net.URL
 import java.net.URLEncoder
 import java.util.Locale
 
+/** 一个候选歌词版本。[score] 越大越可信，列表按 score 降序。 */
+data class LyricsCandidate(
+    val key: String,
+    val source: LyricsSource,
+    val label: String,
+    val lyrics: Lyrics,
+    val score: Int = 0,
+)
+
+/** 一次加载的结果：当前选中的版本 + 这首歌的全部候选版本。 */
+data class LyricsLoadResult(
+    val selected: LyricsCandidate,
+    val candidates: List<LyricsCandidate>,
+)
+
 /**
- * 歌词识别与加载，按以下顺序依次尝试，命中即返回：
+ * 歌词识别与加载，按以下顺序依次尝试：
  *
- * 1. 本地歌词：`Android/data/com.bztxdy.wearmusic/files/lyrics/`（或内部 `files/lyrics/`）下用户自己的
- *    `.lrc` / `.txt`，按音频文件名、「歌手 - 歌名」、歌名匹配（离线可用，优先级最高）。
- * 2. 内嵌歌词：音频文件自带歌词标签（MP3 ID3v2 USLT、FLAC Vorbis LYRICS），离线零请求。
- * 3. 本地缓存：之前在线识别成功的结果保存在 `lyrics_cache/`，之后离线也能显示。
- * 4. 在线识别：先 LRCLIB，再网易云音乐。**歌手是「未知艺术家 / 未命名艺术家」等占位值时只按歌名+时长匹配**，
- *    歌名必须对得上、时长越接近越优先，避免贴错翻唱/伴奏的歌词。
+ * 1. 本地歌词：`lyrics/` 目录下用户自己的 `.lrc` / `.txt`，同名/歌手-歌名/歌名匹配（离线可用，优先级最高）。
+ * 2. 内嵌歌词：音频自带歌词标签（MP3 ID3v2 USLT、FLAC Vorbis LYRICS），离线零请求。
+ * 3. 上次选定的版本缓存（离线可用）。
+ * 4. 在线识别：LRCLIB `/api/search` + 网易云音乐搜索，**保留所有达到可信门槛的候选**（最多 [MAX_VERSIONS] 个），
+ *    按分数排序后默认取第一名，用户可以在歌词页「换版本」切换；歌手是「未知艺术家 / 未命名艺术家」等占位值时只按歌名+时长匹配。
  */
 class LyricsRepository(context: Context) {
 
     private val appContext = context.applicationContext
+    private val choiceStore = appContext.getSharedPreferences("lyrics_choice", Context.MODE_PRIVATE)
+
+    /** 当前进程内每首歌的候选版本列表（换版本时直接取，不再联网）。 */
+    private val candidatesBySong = mutableMapOf<Long, List<LyricsCandidate>>()
 
     private val searchDirs: List<File>
         get() = buildList {
@@ -38,42 +56,69 @@ class LyricsRepository(context: Context) {
     private val cacheDir: File
         get() = File(appContext.getExternalFilesDir(null) ?: appContext.filesDir, "lyrics_cache")
 
-    /** 本地歌词目录（优先外部专属目录），界面上用于提示用户把 .lrc 放到这里。 */
+    /** 本地歌词目录（优先外部专属目录）。 */
     val localLyricsDirPath: String get() = searchDirs.first().absolutePath
 
-    suspend fun loadLyrics(song: Song, forceRefresh: Boolean = false): Lyrics? =
+    suspend fun loadLyrics(song: Song, forceRefresh: Boolean = false): LyricsLoadResult? =
         withContext(Dispatchers.IO) {
-            findLocal(song)?.let { return@withContext it }
-            readEmbedded(song)?.let { return@withContext it }
-            if (!forceRefresh) readCache(song)?.let { return@withContext it }
-
-            val outcome = fetchOnline(song)
-            val online = outcome.lyrics
-            if (online != null) {
-                saveCache(song, online)
-                return@withContext online
+            // 1) 本地歌词（可能匹配到多个文件）
+            val local = findLocalCandidates(song)
+            if (local.isNotEmpty()) {
+                candidatesBySong[song.id] = local
+                return@withContext LyricsLoadResult(local.first(), local)
             }
-            if (outcome.allFailed) throw IOException("网络不可用")
-            null
+            // 2) 音频内嵌歌词
+            readEmbedded(song)?.let { lyrics ->
+                val only = LyricsCandidate(KEY_EMBEDDED, LyricsSource.EMBEDDED, "音频内嵌歌词", lyrics, Int.MAX_VALUE)
+                candidatesBySong[song.id] = listOf(only)
+                return@withContext LyricsLoadResult(only, listOf(only))
+            }
+            // 3) 上次选定的版本缓存（离线可用）
+            if (!forceRefresh) {
+                readChosen(song)?.let { chosen ->
+                    candidatesBySong[song.id] = listOf(chosen)
+                    return@withContext LyricsLoadResult(chosen, listOf(chosen))
+                }
+            }
+            // 4) 在线识别：列出所有可信候选
+            val online = fetchOnlineCandidates(song)
+            if (online.isEmpty()) return@withContext null
+            candidatesBySong[song.id] = online
+            val savedKey = choiceStore.getString(choiceKey(song), null)
+            val selected = online.firstOrNull { it.key == savedKey } ?: online.first()
+            saveChosen(song, selected)
+            LyricsLoadResult(selected, online)
         }
+
+    /** 用户选择了另一个歌词版本：记住选择并写入缓存。 */
+    suspend fun selectCandidate(song: Song, key: String): LyricsLoadResult? = withContext(Dispatchers.IO) {
+        val list = candidatesBySong[song.id] ?: return@withContext null
+        val chosen = list.firstOrNull { it.key == key } ?: return@withContext null
+        choiceStore.edit().putString(choiceKey(song), chosen.key).apply()
+        saveChosen(song, chosen)
+        LyricsLoadResult(chosen, list)
+    }
 
     // ---------------- 1) 本地 lyrics 目录 ----------------
 
-    private fun findLocal(song: Song): Lyrics? {
+    private fun findLocalCandidates(song: Song): List<LyricsCandidate> {
+        val seen = mutableSetOf<String>()
+        val out = mutableListOf<LyricsCandidate>()
         for (dir in searchDirs) {
             val files = dir.listFiles { file -> file.isFile && isLyricsFile(file) } ?: continue
-            if (files.isEmpty()) continue
-            val bestName = LyricsMatcher.pickBest(
-                fileNames = files.map { it.name },
-                title = song.title,
-                artist = song.artist,
-                fileName = song.fileName,
-            ) ?: continue
-            val text = runCatching { File(dir, bestName).readText(Charsets.UTF_8) }.getOrNull()
-                ?: continue
-            LrcParser.parse(text, LyricsSource.LOCAL_FILE)?.let { return it }
+            val matched = files
+                .map { it.name to LyricsMatcher.score(it.name, song.title, song.artist, song.fileName) }
+                .filter { it.second > 0 }
+                .sortedByDescending { it.second }
+            for ((name, score) in matched) {
+                if (!seen.add(name)) continue
+                val text = runCatching { File(dir, name).readText(Charsets.UTF_8) }.getOrNull() ?: continue
+                val lyrics = LrcParser.parse(text, LyricsSource.LOCAL_FILE) ?: continue
+                out += LyricsCandidate("local:$name", LyricsSource.LOCAL_FILE, "本地 · $name", lyrics, score)
+                if (out.size >= MAX_LOCAL_VERSIONS) return out
+            }
         }
-        return null
+        return out
     }
 
     private fun isLyricsFile(file: File): Boolean {
@@ -88,28 +133,32 @@ class LyricsRepository(context: Context) {
         return LrcParser.parse(text, LyricsSource.EMBEDDED)
     }
 
-    // ---------------- 3) 在线结果缓存 ----------------
+    // ---------------- 3) 选定版本的缓存 ----------------
 
-    private fun cachePrefix(song: Song): String = "cache_${song.id}_"
+    private class ChosenMeta(val key: String, val label: String, val source: LyricsSource)
 
-    private fun readCache(song: Song): Lyrics? {
-        val prefix = cachePrefix(song)
-        val file = cacheDir.listFiles()
-            ?.firstOrNull { it.isFile && it.name.startsWith(prefix) && it.name.endsWith(".lrc") }
-            ?: return null
+    private fun choiceKey(song: Song): String = "choice:${song.uri}"
+
+    private fun chosenFile(song: Song): File = File(cacheDir, "chosen_${song.id}.lrc")
+
+    private fun readChosen(song: Song): LyricsCandidate? {
+        val mediaKey = choiceKey(song)
+        val key = choiceStore.getString(mediaKey, null) ?: return null
+        val file = chosenFile(song)
+        if (!file.isFile) return null
         val text = runCatching { file.readText(Charsets.UTF_8) }.getOrNull() ?: return null
-        val sourceName = file.name.removePrefix(prefix).removeSuffix(".lrc").uppercase(Locale.US)
-        val source = runCatching { LyricsSource.valueOf(sourceName) }.getOrDefault(LyricsSource.LRCLIB)
-        return LrcParser.parse(text, source)
+        val label = choiceStore.getString("label:$mediaKey", "已保存版本").orEmpty()
+        val sourceName = choiceStore.getString("source:$mediaKey", null)
+        val source = sourceName?.let { runCatching { LyricsSource.valueOf(it) }.getOrNull() }
+            ?: LyricsSource.LRCLIB
+        val lyrics = LrcParser.parse(text, source) ?: return null
+        return LyricsCandidate(key, source, label, lyrics)
     }
 
-    private fun saveCache(song: Song, lyrics: Lyrics) {
+    private fun saveChosen(song: Song, candidate: LyricsCandidate) {
         runCatching {
             cacheDir.mkdirs()
-            val prefix = cachePrefix(song)
-            cacheDir.listFiles()
-                ?.filter { it.isFile && it.name.startsWith(prefix) }
-                ?.forEach { it.delete() }
+            val lyrics = candidate.lyrics
             val text = if (lyrics.synced) {
                 lyrics.lines.joinToString("\n") { line ->
                     "[${formatTag(line.timeMs ?: 0L)}]${line.text}"
@@ -117,8 +166,12 @@ class LyricsRepository(context: Context) {
             } else {
                 lyrics.lines.joinToString("\n") { it.text }
             }
-            File(cacheDir, "$prefix${lyrics.source.name.lowercase(Locale.US)}.lrc")
-                .writeText(text, Charsets.UTF_8)
+            chosenFile(song).writeText(text, Charsets.UTF_8)
+            val mediaKey = choiceKey(song)
+            choiceStore.edit()
+                .putString("label:$mediaKey", candidate.label)
+                .putString("source:$mediaKey", candidate.source.name)
+                .apply()
         }
     }
 
@@ -130,24 +183,26 @@ class LyricsRepository(context: Context) {
         return String.format(Locale.US, "%02d:%02d.%02d", minutes, seconds, centis)
     }
 
-    // ---------------- 4) 在线识别 ----------------
+    // ---------------- 4) 在线识别（多候选） ----------------
 
-    private class OnlineOutcome(val lyrics: Lyrics?, val allFailed: Boolean)
-
-    private fun fetchOnline(song: Song): OnlineOutcome {
+    private fun fetchOnlineCandidates(song: Song): List<LyricsCandidate> {
         var attempts = 0
         var failures = 0
-        val fetchers: List<(Song) -> Lyrics?> = listOf(::fetchLrclib, ::fetchNetease)
-        for (fetcher in fetchers) {
+        val all = mutableListOf<LyricsCandidate>()
+        val sources: List<(Song) -> List<LyricsCandidate>> = listOf(::lrclibCandidates, ::neteaseCandidates)
+        for (source in sources) {
             attempts++
             try {
-                val found = fetcher(song)
-                if (found != null) return OnlineOutcome(found, allFailed = false)
+                all += source(song)
             } catch (e: Exception) {
                 failures++
             }
         }
-        return OnlineOutcome(lyrics = null, allFailed = attempts > 0 && failures == attempts)
+        if (all.isEmpty() && attempts > 0 && failures == attempts) throw IOException("网络不可用")
+        return all
+            .distinctBy { it.key }
+            .sortedByDescending { it.score }
+            .take(MAX_VERSIONS)
     }
 
     /** 搜索关键词：歌手有效用「歌名 歌手」，歌手是占位值/空就只用歌名。 */
@@ -157,49 +212,56 @@ class LyricsRepository(context: Context) {
         return if (artist.isEmpty()) title else "$title $artist"
     }
 
-    // ---- LRCLIB：/api/search（只带 q，永不返回 400） ----
+    // ---- LRCLIB：/api/search（只带 q，永不返回 400；结果里自带 syncedLyrics） ----
 
-    private fun fetchLrclib(song: Song): Lyrics? {
+    private fun lrclibCandidates(song: Song): List<LyricsCandidate> {
         val title = song.title.trim()
-        if (title.isEmpty()) return null
+        if (title.isEmpty()) return emptyList()
         val url = "$LRCLIB_BASE/api/search?q=${encode(searchKeyword(song))}"
-        val array = getJson(url) as? JSONArray ?: return null
-
-        val items = mutableListOf<Pair<LyricsCandidateRanker.Candidate, JSONObject>>()
+        val array = getJson(url) as? JSONArray ?: return emptyList()
+        val out = mutableListOf<LyricsCandidate>()
         for (i in 0 until array.length()) {
             val obj = array.optJSONObject(i) ?: continue
             if (obj.optBoolean("instrumental", false)) continue
             val synced = obj.stringOrNull("syncedLyrics")
             val plain = obj.stringOrNull("plainLyrics")
-            items += LyricsCandidateRanker.Candidate(
+            val artistName = obj.optString("artistName")
+            val durationMs = (obj.optDouble("duration", 0.0) * 1000.0).toLong()
+            val cand = LyricsCandidateRanker.Candidate(
                 trackName = obj.optString("trackName"),
-                artistName = obj.optString("artistName"),
-                durationMs = (obj.optDouble("duration", 0.0) * 1000.0).toLong(),
+                artistName = artistName,
+                durationMs = durationMs,
                 hasSynced = synced != null,
                 hasPlain = plain != null,
-            ) to obj
+            )
+            val score = LyricsCandidateRanker.score(cand, song.title, song.artist, song.durationMs)
+            if (score < LyricsCandidateRanker.MIN_SCORE) continue
+            val raw = synced ?: plain ?: continue
+            val lyrics = LrcParser.parse(raw, LyricsSource.LRCLIB) ?: continue
+            val id = obj.optLong("id", 0L)
+            out += LyricsCandidate(
+                key = "lrclib:$id",
+                source = LyricsSource.LRCLIB,
+                label = buildLabel("LRCLIB", artistName, durationMs),
+                lyrics = lyrics,
+                score = score,
+            )
         }
-        val best = LyricsCandidateRanker.pickBest(
-            candidates = items.map { it.first },
-            title = song.title,
-            artist = song.artist,
-            durationMs = song.durationMs,
-        ) ?: return null
-        val obj = items.firstOrNull { it.first == best }?.second ?: return null
-        val raw = obj.stringOrNull("syncedLyrics") ?: obj.stringOrNull("plainLyrics") ?: return null
-        return LrcParser.parse(raw, LyricsSource.LRCLIB)
+        return out
     }
 
-    // ---- 网易云音乐：搜索歌曲 → 取 LRC ----
+    // ---- 网易云音乐：搜索歌曲 → 取前几名候选的 LRC ----
 
-    private fun fetchNetease(song: Song): Lyrics? {
+    private fun neteaseCandidates(song: Song): List<LyricsCandidate> {
         val title = song.title.trim()
-        if (title.isEmpty()) return null
+        if (title.isEmpty()) return emptyList()
         val searchUrl = "$NETEASE_BASE/api/search/get/web?s=${encode(searchKeyword(song))}&type=1&limit=10"
-        val root = getJson(searchUrl, neteaseHeaders()) as? JSONObject ?: return null
-        val songs = root.optJSONObject("result")?.optJSONArray("songs") ?: return null
+        val root = getJson(searchUrl, neteaseHeaders()) as? JSONObject ?: return emptyList()
+        val songs = root.optJSONObject("result")?.optJSONArray("songs") ?: return emptyList()
 
-        val items = mutableListOf<Pair<LyricsCandidateRanker.Candidate, Long>>()
+        data class Scored(val id: Long, val artist: String, val durationMs: Long, val score: Int)
+
+        val scored = mutableListOf<Scored>()
         for (i in 0 until songs.length()) {
             val obj = songs.optJSONObject(i) ?: continue
             val id = obj.optLong("id", 0L)
@@ -211,28 +273,51 @@ class LyricsRepository(context: Context) {
             } else {
                 ""
             }
+            val durationMs = obj.optLong("duration", 0L)
             // 网易云搜索结果不带歌词信息，统一按「可能有同步歌词」参与排序，取到后再看实际内容
-            items += LyricsCandidateRanker.Candidate(
-                trackName = obj.optString("name"),
-                artistName = artistName,
-                durationMs = obj.optLong("duration", 0L),
-                hasSynced = true,
-                hasPlain = false,
-            ) to id
+            val score = LyricsCandidateRanker.score(
+                LyricsCandidateRanker.Candidate(
+                    trackName = obj.optString("name"),
+                    artistName = artistName,
+                    durationMs = durationMs,
+                    hasSynced = true,
+                    hasPlain = false,
+                ),
+                song.title,
+                song.artist,
+                song.durationMs,
+            )
+            if (score < LyricsCandidateRanker.MIN_SCORE) continue
+            scored += Scored(id, artistName, durationMs, score)
         }
-        val best = LyricsCandidateRanker.pickBest(
-            candidates = items.map { it.first },
-            title = song.title,
-            artist = song.artist,
-            durationMs = song.durationMs,
-        ) ?: return null
-        val id = items.firstOrNull { it.first == best }?.second ?: return null
-        val lyricUrl = "$NETEASE_BASE/api/song/lyric?id=$id&lv=1&kv=1&tv=-1"
-        val lyricRoot = getJson(lyricUrl, neteaseHeaders()) as? JSONObject ?: return null
-        val raw = lyricRoot.optJSONObject("lrc")?.stringOrNull("lyric") ?: return null
-        // 纯音乐占位歌词当作没有
-        if (raw.contains("纯音乐，请欣赏") || raw.contains("此歌曲为没有填词")) return null
-        return LrcParser.parse(raw, LyricsSource.NETEASE)
+
+        val out = mutableListOf<LyricsCandidate>()
+        for (item in scored.sortedByDescending { it.score }.take(NETEASE_MAX_FETCH)) {
+            val lyricUrl = "$NETEASE_BASE/api/song/lyric?id=${item.id}&lv=1&kv=1&tv=-1"
+            val lyricRoot = runCatching { getJson(lyricUrl, neteaseHeaders()) }.getOrNull() as? JSONObject ?: continue
+            val raw = lyricRoot.optJSONObject("lrc")?.stringOrNull("lyric") ?: continue
+            // 纯音乐占位歌词当作没有
+            if (raw.contains("纯音乐，请欣赏") || raw.contains("此歌曲为没有填词")) continue
+            val lyrics = LrcParser.parse(raw, LyricsSource.NETEASE) ?: continue
+            out += LyricsCandidate(
+                key = "netease:${item.id}",
+                source = LyricsSource.NETEASE,
+                label = buildLabel("网易云", item.artist, item.durationMs),
+                lyrics = lyrics,
+                score = item.score,
+            )
+        }
+        return out
+    }
+
+    private fun buildLabel(source: String, artist: String, durationMs: Long): String {
+        val who = artist.trim().takeUnless { LyricsCandidateRanker.isUnknownArtist(it) } ?: "未知歌手"
+        val parts = mutableListOf(source, who)
+        if (durationMs > 0) {
+            val total = durationMs / 1000L
+            parts += String.format(Locale.US, "%d:%02d", total / 60L, total % 60L)
+        }
+        return parts.joinToString(" · ")
     }
 
     private fun neteaseHeaders() = mapOf(
@@ -240,6 +325,11 @@ class LyricsRepository(context: Context) {
         "Referer" to "https://music.163.com/",
         "Cookie" to "appver=8.7.01",
     )
+
+    private fun JSONObject.stringOrNull(key: String): String? {
+        if (!has(key) || isNull(key)) return null
+        return optString(key).takeIf { it.isNotBlank() && it != "null" }
+    }
 
     private fun getJson(url: String, extraHeaders: Map<String, String> = emptyMap()): Any? {
         val connection = (URL(url).openConnection() as HttpURLConnection).apply {
@@ -261,18 +351,17 @@ class LyricsRepository(context: Context) {
         }
     }
 
-    private fun JSONObject.stringOrNull(key: String): String? {
-        if (!has(key) || isNull(key)) return null
-        return optString(key).takeIf { it.isNotBlank() && it != "null" }
-    }
-
     private fun encode(value: String): String = URLEncoder.encode(value, "UTF-8")
 
     private companion object {
         const val LRCLIB_BASE = "https://lrclib.net"
         const val NETEASE_BASE = "https://music.163.com"
-        const val USER_AGENT = "WearMusic/1.6.0 (https://github.com/bztxdy666/wearmusic)"
+        const val KEY_EMBEDDED = "embedded"
+        const val USER_AGENT = "WearMusic/1.7.0 (https://github.com/bztxdy666/wearmusic)"
         const val CONNECT_TIMEOUT_MS = 6_000
         const val READ_TIMEOUT_MS = 8_000
+        const val MAX_VERSIONS = 6
+        const val MAX_LOCAL_VERSIONS = 3
+        const val NETEASE_MAX_FETCH = 3
     }
 }

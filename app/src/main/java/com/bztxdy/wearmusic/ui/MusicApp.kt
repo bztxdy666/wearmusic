@@ -126,6 +126,7 @@ fun MusicApp(viewModel: MusicViewModel) {
                 onAdjustOffset = viewModel::adjustLyricsOffset,
                 onResetOffset = viewModel::resetLyricsOffset,
                 onAlignToLine = viewModel::alignLyricsToLine,
+                onSelectVersion = viewModel::selectLyricsVersion,
             )
         } else if (screen == Screen.PLAYER && playerState.currentMediaId != null) {
             BackHandler { screen = Screen.LIST }
