@@ -180,8 +180,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         repository.loadAlbumArt(albumId, sizePx)
 
     /**
-     * 为当前播放的歌曲加载用户自己的本地歌词（lyrics 目录下的 .lrc / .txt），不联网。
-     * 同一首歌不会重复读取；[forceRefresh] 为 true 时重新扫描本地歌词目录。
+     * 为当前播放的歌曲识别歌词：本地 lyrics 目录 → 音频内嵌歌词 → 本地缓存 → LRCLIB → 网易云。
+     * 歌手是「未知艺术家 / 未命名艺术家」等占位值时只按歌名+时长匹配。
+     * 同一首歌不会重复请求；[forceRefresh] 为 true 时跳过缓存重新在线识别。
      */
     fun loadLyrics(forceRefresh: Boolean = false) {
         val st = connection.state.value
@@ -202,9 +203,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             val lyrics = result.getOrNull()
             _lyricsState.value = when {
                 result.isFailure -> LyricsUiState.NotFound(
-                    "读取歌词失败：${result.exceptionOrNull()?.message ?: "文件无法读取"}",
+                    "歌词识别失败：${result.exceptionOrNull()?.message ?: "未知错误"}",
                 )
-                lyrics == null -> LyricsUiState.NotFound("没有找到这首歌的本地歌词")
+                lyrics == null -> LyricsUiState.NotFound("没有找到这首歌的歌词")
                 else -> LyricsUiState.Loaded(lyrics)
             }
             // 记住已完成，避免回到歌词页时重复读取（用户仍可点「重新读取」）

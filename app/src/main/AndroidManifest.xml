@@ -16,7 +16,8 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
-    <!-- 歌词只读取本地文件，不申请联网权限 -->
+    <!-- 歌词在线识别（LRCLIB / 网易云音乐），命中本地或内嵌歌词时不联网 -->
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <application
         android:allowBackup="true"

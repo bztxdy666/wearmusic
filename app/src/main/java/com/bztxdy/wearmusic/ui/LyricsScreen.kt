@@ -164,7 +164,7 @@ fun LyricsScreen(
                         )
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            text = "正在读取本地歌词…",
+                            text = "正在识别歌词…",
                             style = MaterialTheme.typography.bodySmall,
                             color = Muted,
                             textAlign = TextAlign.Center,
@@ -196,7 +196,7 @@ fun LyricsScreen(
                         )
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            text = "本应用只显示你自己的本地歌词：把同名 .lrc 文件放到手表的 lyrics 目录即可，例如「歌手 - 歌名.lrc」或「音频文件名.lrc」（用 adb push，详见 README）。",
+                            text = "已自动查找：本地 lyrics 目录 → 音频内嵌歌词 → LRCLIB → 网易云音乐，都没匹配到。也可以把同名 .lrc 放到手表的 lyrics 目录（见 README）。",
                             style = MaterialTheme.typography.labelSmall,
                             color = Muted,
                             textAlign = TextAlign.Center,
@@ -419,5 +419,12 @@ private fun LyricLineItem(
     }
 }
 
-private fun sourceLabel(lyrics: Lyrics): String =
-    if (lyrics.synced) "本地歌词 · 逐句同步" else "本地歌词 · 纯文本"
+private fun sourceLabel(lyrics: Lyrics): String {
+    val name = when (lyrics.source) {
+        LyricsSource.LOCAL_FILE -> "本地歌词"
+        LyricsSource.EMBEDDED -> "音频内嵌歌词"
+        LyricsSource.LRCLIB -> "LRCLIB 识别"
+        LyricsSource.NETEASE -> "网易云识别"
+    }
+    return if (lyrics.synced) "$name · 逐句同步" else "$name · 纯文本"
+}

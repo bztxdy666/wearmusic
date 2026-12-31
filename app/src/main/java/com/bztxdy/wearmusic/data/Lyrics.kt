@@ -1,7 +1,7 @@
 package com.bztxdy.wearmusic.data
 
-/** 歌词来源：只使用用户自己放到 lyrics 目录的本地文件（不联网）。 */
-enum class LyricsSource { LOCAL_FILE }
+/** 歌词来源：本地 lyrics 目录文件、音频内嵌歌词标签、或在线歌词库（LRCLIB / 网易云）识别。 */
+enum class LyricsSource { LOCAL_FILE, EMBEDDED, LRCLIB, NETEASE }
 
 /**
  * 一行歌词。[timeMs] 为 null 表示纯文本歌词（没有时间轴）。
