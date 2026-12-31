@@ -153,6 +153,9 @@ class PlayerConnection(context: Context) {
         }
     }
 
+    /** 当前真实播放位置（毫秒）；未连接返回 null。用于歌词对齐这种需要即时位置的操作。 */
+    fun currentPositionMs(): Long? = controller?.currentPosition?.coerceAtLeast(0L)
+
     fun seekTo(positionMs: Long) {
         val c = controller ?: return
         val duration = c.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: return

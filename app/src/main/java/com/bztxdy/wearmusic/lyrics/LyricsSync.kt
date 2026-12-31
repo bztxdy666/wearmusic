@@ -17,6 +17,9 @@ object LyricsSync {
     const val STEP_COARSE_MS = 500L
     const val MAX_OFFSET_MS = 30_000L
 
+    /** 人听到歌词开口到手指按下按钮的平均反应延迟（毫秒），按下时从测量结果里扣掉。 */
+    const val TAP_REACTION_MS = 250L
+
     fun clamp(offsetMs: Long): Long = offsetMs.coerceIn(-MAX_OFFSET_MS, MAX_OFFSET_MS)
 
     /** 应用偏移后，[positionMs] 时刻应高亮的行下标。 */
@@ -36,4 +39,15 @@ object LyricsSync {
     /** 把误差吸附到最接近的 0.1 秒步长，得到应设置的校正值。 */
     fun snapToStep(errorMs: Long): Long =
         (errorMs / STEP_FINE_MS.toDouble()).roundToLong() * STEP_FINE_MS
+
+    /**
+     * 「逐句对齐」：用户听到 [lineTimeMs] 这句开始唱时按下「开始」，此时播放位置为 [tapPositionMs]。
+     * 正确偏移 = 按下时的播放位置 − 该句歌词时间 − 人的按键反应延迟 [reactionMs]，再吸附到 0.1 秒步长并限制范围。
+     * 例：歌词时间 60.0s，歌曲真实在 60.5s 开唱，用户 60.75s 按下（延迟 0.25s）→ 得 +0.5s。
+     */
+    fun alignedOffset(
+        tapPositionMs: Long,
+        lineTimeMs: Long,
+        reactionMs: Long = TAP_REACTION_MS,
+    ): Long = clamp(snapToStep(tapPositionMs - lineTimeMs - reactionMs))
 }

@@ -213,6 +213,20 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * 逐句对齐：用户听到 [lineTimeMs] 这句开始唱时按下「开始」，
+     * 用此刻的播放位置一步算出整首歌的歌词偏移并保存；播放中按下会扣掉平均按键反应延迟。
+     */
+    fun alignLyricsToLine(lineTimeMs: Long) {
+        val st = connection.state.value
+        val mediaId = st.currentMediaId ?: return
+        val position = connection.currentPositionMs() ?: st.positionMs
+        val reaction = if (st.isPlaying) LyricsSync.TAP_REACTION_MS else 0L
+        val offset = LyricsSync.alignedOffset(position, lineTimeMs, reaction)
+        _lyricsOffsetMs.value = offset
+        lyricsOffsetStore.set(mediaId, offset)
+    }
+
     /** 微调当前歌曲的歌词偏移：[deltaMs] 正数延后歌词，负数提前歌词，立即生效并保存。 */
     fun adjustLyricsOffset(deltaMs: Long) {
         val mediaId = connection.state.value.currentMediaId ?: return
