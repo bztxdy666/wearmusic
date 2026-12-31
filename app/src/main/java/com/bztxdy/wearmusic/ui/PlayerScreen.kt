@@ -43,6 +43,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -115,6 +116,8 @@ fun PlayerScreen(
     onSetSleepTimerMinutes: (Int) -> Unit,
     onSetSleepTimerEndOfTrack: () -> Unit,
     onClearSleepTimer: () -> Unit,
+    customSleepMinutes: Int?,
+    onSetSleepTimerCustomMinutes: (Int) -> Unit,
     loadAlbumArt: suspend (Long, Int) -> ImageBitmap?,
 ) {
     val listState = rememberScalingLazyListState()
@@ -426,8 +429,13 @@ fun PlayerScreen(
             SleepTimerPanel(
                 mode = state.sleepTimerMode,
                 remainingMs = sleepRemainingMs,
+                customMinutes = customSleepMinutes,
                 onSelectMinutes = { minutes ->
                     onSetSleepTimerMinutes(minutes)
+                    showSleepTimerPanel = false
+                },
+                onSelectCustomMinutes = { minutes ->
+                    onSetSleepTimerCustomMinutes(minutes)
                     showSleepTimerPanel = false
                 },
                 onSelectEndOfTrack = {
@@ -601,17 +609,25 @@ private fun VolumePanel(
 }
 
 /**
- * 定时停止播放面板：15 / 30 / 60 分钟，或播完本曲后暂停；支持关闭已有定时。
+ * 定时停止播放面板：15 / 30 / 60 分钟、「自定义 N 分」（自定义后会记住并作为可选项保留）、
+ * 或「播完本曲」后暂停；支持关闭已有定时。
  */
 @Composable
 private fun SleepTimerPanel(
     mode: Int,
     remainingMs: Long,
+    customMinutes: Int?,
     onSelectMinutes: (Int) -> Unit,
+    onSelectCustomMinutes: (Int) -> Unit,
     onSelectEndOfTrack: () -> Unit,
     onClear: () -> Unit,
     onClose: () -> Unit,
 ) {
+    var editingCustom by remember { mutableStateOf(false) }
+    var draftMinutes by remember(customMinutes) {
+        mutableIntStateOf(customMinutes ?: SleepTimer.DEFAULT_CUSTOM_MINUTES)
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -621,50 +637,92 @@ private fun SleepTimerPanel(
             },
         contentAlignment = Alignment.Center,
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Text(
-                text = "定时停止播放",
-                style = MaterialTheme.typography.labelMedium,
-                color = Primary,
-            )
-            Text(
-                text = when (mode) {
-                    SleepTimer.MODE_TIME -> "还剩 ${formatDuration(remainingMs)}"
-                    SleepTimer.MODE_END_OF_TRACK -> "播完本曲后暂停"
-                    else -> "未开启"
-                },
-                style = MaterialTheme.typography.titleSmall,
-                color = if (mode == SleepTimer.MODE_OFF) Muted else Color.White,
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                TimerOption(text = "15 分", onClick = { onSelectMinutes(15) })
-                TimerOption(text = "30 分", onClick = { onSelectMinutes(30) })
-                TimerOption(text = "60 分", onClick = { onSelectMinutes(60) })
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                TimerOption(
-                    text = "播完本曲",
-                    selected = mode == SleepTimer.MODE_END_OF_TRACK,
-                    onClick = onSelectEndOfTrack,
+        if (editingCustom) {
+            // 自定义时长：±1 / ±5 分钟步进，确认后保存并作为可选项保留
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = "自定义定时时长",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Primary,
                 )
+                Text(
+                    text = "${draftMinutes} 分钟",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Color.White,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TimerOption(text = "−5", onClick = {
+                        draftMinutes = SleepTimer.clampCustomMinutes(draftMinutes - 5)
+                    })
+                    TimerOption(text = "−1", onClick = {
+                        draftMinutes = SleepTimer.clampCustomMinutes(draftMinutes - 1)
+                    })
+                    TimerOption(text = "+1", onClick = {
+                        draftMinutes = SleepTimer.clampCustomMinutes(draftMinutes + 1)
+                    })
+                    TimerOption(text = "+5", onClick = {
+                        draftMinutes = SleepTimer.clampCustomMinutes(draftMinutes + 5)
+                    })
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TimerOption(text = "取消", onClick = { editingCustom = false })
+                    PillButton(
+                        text = "开始定时",
+                        onClick = { onSelectCustomMinutes(draftMinutes) },
+                        containerColor = Primary,
+                        contentColor = OnPrimary,
+                        horizontalPadding = 14.dp,
+                        verticalPadding = 7.dp,
+                    )
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = "定时停止播放",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Primary,
+                )
+                Text(
+                    text = when (mode) {
+                        SleepTimer.MODE_TIME -> "还剩 ${formatDuration(remainingMs)}"
+                        SleepTimer.MODE_END_OF_TRACK -> "播完本曲后暂停"
+                        else -> "未开启"
+                    },
+                    style = MaterialTheme.typography.titleSmall,
+                    color = if (mode == SleepTimer.MODE_OFF) Muted else Color.White,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TimerOption(text = "15 分", onClick = { onSelectMinutes(15) })
+                    TimerOption(text = "30 分", onClick = { onSelectMinutes(30) })
+                    TimerOption(text = "60 分", onClick = { onSelectMinutes(60) })
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TimerOption(
+                        text = customMinutes?.let { "自定义 $it 分" } ?: "自定义…",
+                        selected = customMinutes != null,
+                        onClick = { editingCustom = true },
+                    )
+                    TimerOption(
+                        text = "播完本曲",
+                        selected = mode == SleepTimer.MODE_END_OF_TRACK,
+                        onClick = onSelectEndOfTrack,
+                    )
+                }
                 if (mode != SleepTimer.MODE_OFF) {
-                    TimerOption(
-                        text = "关闭定时",
-                        selected = false,
-                        onClick = onClear,
-                    )
-                } else {
-                    TimerOption(
-                        text = "取消",
-                        selected = false,
-                        onClick = onClose,
-                    )
+                    TimerOption(text = "关闭定时", onClick = onClear)
                 }
             }
         }

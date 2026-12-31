@@ -13,11 +13,11 @@ class LrcParserTest {
     @Test
     fun parsesSyncedLrcAndIndexesByTime() {
         val raw = "[ti:测试歌曲]\n[ar:歌手]\n[00:01.50]第一行\n[00:05.00]第二行\n[00:12.345]第三行\n"
-        val lyrics = LrcParser.parse(raw, LyricsSource.ONLINE)
+        val lyrics = LrcParser.parse(raw, LyricsSource.LOCAL_FILE)
         assertNotNull(lyrics)
         lyrics!!
         assertTrue(lyrics.synced)
-        assertEquals(LyricsSource.ONLINE, lyrics.source)
+        assertEquals(LyricsSource.LOCAL_FILE, lyrics.source)
         assertEquals(listOf(1500L, 5000L, 12345L), lyrics.lines.map { it.timeMs })
         assertEquals(listOf("第一行", "第二行", "第三行"), lyrics.lines.map { it.text })
 
@@ -48,7 +48,7 @@ class LrcParserTest {
     @Test
     fun fallsBackToPlainTextWhenNoTimestamps() {
         val raw = "[ti:测试]\n第一句\n\n第二句\n"
-        val lyrics = LrcParser.parse(raw, LyricsSource.ONLINE)!!
+        val lyrics = LrcParser.parse(raw, LyricsSource.LOCAL_FILE)!!
         assertFalse(lyrics.synced)
         assertEquals(listOf("第一句", "第二句"), lyrics.lines.map { it.text })
         assertTrue(lyrics.lines.all { it.timeMs == null })
@@ -57,7 +57,7 @@ class LrcParserTest {
 
     @Test
     fun returnsNullWhenNothingUsable() {
-        assertNull(LrcParser.parse("", LyricsSource.ONLINE))
-        assertNull(LrcParser.parse("[ti:只有元数据]\n[ar:某人]\n[00:01.00]\n", LyricsSource.ONLINE))
+        assertNull(LrcParser.parse("", LyricsSource.LOCAL_FILE))
+        assertNull(LrcParser.parse("[ti:只有元数据]\n[ar:某人]\n[00:01.00]\n", LyricsSource.LOCAL_FILE))
     }
 }

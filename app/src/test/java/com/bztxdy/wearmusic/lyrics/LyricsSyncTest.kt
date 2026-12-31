@@ -17,7 +17,7 @@ class LyricsSyncTest {
             LyricLine(3_000L, "第二句"),
         ),
         synced = true,
-        source = LyricsSource.ONLINE,
+        source = LyricsSource.LOCAL_FILE,
     )
 
     @Test

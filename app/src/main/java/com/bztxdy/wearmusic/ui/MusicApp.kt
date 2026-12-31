@@ -5,6 +5,7 @@ import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -76,6 +77,7 @@ fun MusicApp(viewModel: MusicViewModel) {
     val lyricsState by viewModel.lyricsState.collectAsStateWithLifecycle()
     val lyricsOffsetMs by viewModel.lyricsOffsetMs.collectAsStateWithLifecycle()
     val volume by viewModel.volume.collectAsStateWithLifecycle()
+    val customSleepMinutes by viewModel.customSleepMinutes.collectAsStateWithLifecycle()
 
     var screen by rememberSaveable { mutableStateOf(Screen.LIST) }
 
@@ -99,6 +101,17 @@ fun MusicApp(viewModel: MusicViewModel) {
     AppScaffold(containerColor = Ink) {
         Box(modifier = Modifier.fillMaxSize()) {
             ExpressiveBackground(Modifier.matchParentSize())
+            // 歌词页/播放页压暗背景，避免紫色方块抢注意力
+            val bgVeil = when (screen) {
+                Screen.LYRICS -> 0.82f
+                Screen.PLAYER -> 0.35f
+                else -> 0.12f
+            }
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(Ink.copy(alpha = bgVeil)),
+            )
         if (screen == Screen.LYRICS && playerState.currentMediaId != null) {
             BackHandler { screen = Screen.PLAYER }
             // 进入歌词页或切歌时自动识别歌词
@@ -136,6 +149,8 @@ fun MusicApp(viewModel: MusicViewModel) {
                 onSetSleepTimerMinutes = viewModel::setSleepTimerMinutes,
                 onSetSleepTimerEndOfTrack = viewModel::setSleepTimerEndOfTrack,
                 onClearSleepTimer = viewModel::clearSleepTimer,
+                customSleepMinutes = customSleepMinutes,
+                onSetSleepTimerCustomMinutes = viewModel::setSleepTimerCustomMinutes,
                 loadAlbumArt = viewModel::albumArt,
             )
         } else {

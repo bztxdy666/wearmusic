@@ -17,6 +17,8 @@ import com.bztxdy.wearmusic.lyrics.LyricsRepository
 import com.bztxdy.wearmusic.lyrics.LyricsSync
 import com.bztxdy.wearmusic.playback.PlayerConnection
 import com.bztxdy.wearmusic.playback.PlayerUiState
+import com.bztxdy.wearmusic.playback.SleepTimer
+import com.bztxdy.wearmusic.playback.SleepTimerStore
 import com.bztxdy.wearmusic.playback.VolumeMath
 import com.bztxdy.wearmusic.playback.VolumeUiState
 import com.bztxdy.wearmusic.ui.LyricsUiState
@@ -32,6 +34,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private val lyricsRepository = LyricsRepository(application)
     private val lyricsOffsetStore = LyricsOffsetStore(application)
     private val connection = PlayerConnection(application)
+    private val sleepTimerStore = SleepTimerStore(application)
     private val audioManager = application.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
     val playerState: StateFlow<PlayerUiState> = connection.state
@@ -54,6 +57,10 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     /** 当前歌曲的歌词校正偏移（毫秒，正数 = 歌词延后显示），按歌曲持久化。 */
     private val _lyricsOffsetMs = MutableStateFlow(0L)
     val lyricsOffsetMs: StateFlow<Long> = _lyricsOffsetMs.asStateFlow()
+
+    /** 用户自定义的定时停止时长（分钟）；未自定义过为 null。 */
+    private val _customSleepMinutes = MutableStateFlow(sleepTimerStore.getCustomMinutes())
+    val customSleepMinutes: StateFlow<Int?> = _customSleepMinutes.asStateFlow()
 
     private var lyricsJob: Job? = null
     private var lyricsRequestKey: String? = null
@@ -161,12 +168,20 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     /** 关闭定时停止播放。 */
     fun clearSleepTimer() = connection.clearSleepTimer()
 
+    /** 设置自定义定时时长：保存为可复用选项，并立即开始计时。 */
+    fun setSleepTimerCustomMinutes(minutes: Int) {
+        val clamped = SleepTimer.clampCustomMinutes(minutes)
+        sleepTimerStore.setCustomMinutes(clamped)
+        _customSleepMinutes.value = clamped
+        connection.setSleepTimer(clamped)
+    }
+
     suspend fun albumArt(albumId: Long, sizePx: Int): ImageBitmap? =
         repository.loadAlbumArt(albumId, sizePx)
 
     /**
-     * 为当前播放的歌曲识别并加载歌词：本地 LRC/文本文件 → 在线缓存 → LRCLIB 在线识别。
-     * 同一首歌不会重复请求；[forceRefresh] 为 true 时忽略本地与缓存，直接重新在线识别。
+     * 为当前播放的歌曲加载用户自己的本地歌词（lyrics 目录下的 .lrc / .txt），不联网。
+     * 同一首歌不会重复读取；[forceRefresh] 为 true 时重新扫描本地歌词目录。
      */
     fun loadLyrics(forceRefresh: Boolean = false) {
         val st = connection.state.value
@@ -183,16 +198,16 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         lyricsJob?.cancel()
         lyricsJob = viewModelScope.launch {
             _lyricsState.value = LyricsUiState.Loading
-            val result = runCatching { lyricsRepository.loadLyrics(song, forceRefresh) }
+            val result = runCatching { lyricsRepository.loadLyrics(song) }
             val lyrics = result.getOrNull()
             _lyricsState.value = when {
                 result.isFailure -> LyricsUiState.NotFound(
-                    "歌词识别失败：${result.exceptionOrNull()?.message ?: "网络不可用"}",
+                    "读取歌词失败：${result.exceptionOrNull()?.message ?: "文件无法读取"}",
                 )
-                lyrics == null -> LyricsUiState.NotFound("没有找到这首歌的歌词")
+                lyrics == null -> LyricsUiState.NotFound("没有找到这首歌的本地歌词")
                 else -> LyricsUiState.Loaded(lyrics)
             }
-            // 记住已完成，避免回到歌词页时重复请求（用户仍可点「重新识别」）
+            // 记住已完成，避免回到歌词页时重复读取（用户仍可点「重新读取」）
             lyricsRequestKey = "$mediaId|false"
         }
     }

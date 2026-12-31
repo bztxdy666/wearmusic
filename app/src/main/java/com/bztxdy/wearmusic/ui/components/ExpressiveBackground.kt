@@ -72,11 +72,11 @@ fun ExpressiveBackground(modifier: Modifier = Modifier) {
         )
 
         val blocks = listOf(
-            Block(Color(0xFFB388FF), Color(0xFF5E35B1), 0.34f, 0.62f, 0.00f, 0.16f, 28f, 0.42f, t1),
-            Block(Color(0xFF7C4DFF), Color(0xFF311B92), 0.30f, 0.72f, 0.33f, 0.20f, -22f, 0.40f, t2),
-            Block(Color(0xFFE1BEE7), Color(0xFF8E24AA), 0.40f, 0.40f, 0.55f, 0.26f, 40f, 0.30f, t3),
-            Block(Color(0xFF651FFF), Color(0xFF1A1040), 0.38f, 0.55f, 0.78f, 0.14f, -34f, 0.38f, t1),
-            Block(Color(0xFFD1C4E9), Color(0xFF6A4BB8), 0.22f, 0.34f, 0.12f, 0.30f, 62f, 0.28f, t2),
+            Block(Color(0xFFB388FF), Color(0xFF5E35B1), 0.34f, 0.62f, 0.00f, 0.16f, 28f, 0.28f, t1),
+            Block(Color(0xFF7C4DFF), Color(0xFF311B92), 0.30f, 0.72f, 0.33f, 0.20f, -22f, 0.26f, t2),
+            Block(Color(0xFFE1BEE7), Color(0xFF8E24AA), 0.40f, 0.40f, 0.55f, 0.26f, 40f, 0.20f, t3),
+            Block(Color(0xFF651FFF), Color(0xFF1A1040), 0.38f, 0.55f, 0.78f, 0.14f, -34f, 0.25f, t1),
+            Block(Color(0xFFD1C4E9), Color(0xFF6A4BB8), 0.22f, 0.34f, 0.12f, 0.30f, 62f, 0.18f, t2),
         )
 
         blocks.forEach { b ->
@@ -105,7 +105,7 @@ fun ExpressiveBackground(modifier: Modifier = Modifier) {
         // 顶部一点紫色柔光，保证文字可读性的同时有 Material You 的氛围
         drawRect(
             brush = Brush.verticalGradient(
-                colors = listOf(Color(0x331A1040), Color(0x00000000), Color(0x55201038)),
+                colors = listOf(Color(0x1F1A1040), Color(0x00000000), Color(0x331F1638)),
             ),
         )
     }

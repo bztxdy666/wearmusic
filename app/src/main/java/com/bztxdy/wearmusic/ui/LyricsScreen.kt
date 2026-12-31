@@ -1,6 +1,9 @@
 package com.bztxdy.wearmusic.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -31,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -51,6 +55,7 @@ import com.bztxdy.wearmusic.ui.theme.Primary
 import com.bztxdy.wearmusic.ui.theme.Muted
 import com.bztxdy.wearmusic.ui.theme.OnPrimary
 import com.bztxdy.wearmusic.ui.theme.Panel
+import com.bztxdy.wearmusic.ui.theme.PrimaryContainer
 import com.bztxdy.wearmusic.ui.theme.Scrim
 
 /** 歌词列表前面固定有「标题栏 + 来源标签」两项，用于计算自动滚动目标。 */
@@ -159,7 +164,7 @@ fun LyricsScreen(
                         )
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            text = "正在识别歌词…",
+                            text = "正在读取本地歌词…",
                             style = MaterialTheme.typography.bodySmall,
                             color = Muted,
                             textAlign = TextAlign.Center,
@@ -191,7 +196,7 @@ fun LyricsScreen(
                         )
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            text = "点下方按钮联网重新识别；也可以把同名 .lrc 歌词文件放到手表的 lyrics 目录（见 README）。",
+                            text = "本应用只显示你自己的本地歌词：把同名 .lrc 文件放到手表的 lyrics 目录即可，例如「歌手 - 歌名.lrc」或「音频文件名.lrc」（用 adb push，详见 README）。",
                             style = MaterialTheme.typography.labelSmall,
                             color = Muted,
                             textAlign = TextAlign.Center,
@@ -199,7 +204,7 @@ fun LyricsScreen(
                         )
                         Spacer(Modifier.height(12.dp))
                         PillButton(
-                            text = "重新识别",
+                            text = "重新读取",
                             onClick = onRetry,
                             containerColor = Primary,
                             contentColor = OnPrimary,
@@ -217,7 +222,7 @@ fun LyricsScreen(
                                 }
                             },
                             style = MaterialTheme.typography.labelSmall,
-                            color = Primary.copy(alpha = 0.85f),
+                            color = Muted,
                         )
                     }
                     val lines = state.lyrics.lines
@@ -233,7 +238,7 @@ fun LyricsScreen(
                     }
                     item(key = "retry") {
                         PillButton(
-                            text = "重新识别",
+                            text = "重新读取",
                             onClick = onRetry,
                             modifier = Modifier.padding(top = 6.dp),
                             containerColor = Panel,
@@ -365,28 +370,54 @@ private fun LyricLineItem(
     onClick: () -> Unit,
 ) {
     val clickable = synced && line.timeMs != null
+    val active = synced && isCurrent
+    // 当前句：白色粗体大字 + 紫色高亮底块（带过渡动画），其余句明显变暗变小
+    val highlight by animateColorAsState(
+        targetValue = if (active) PrimaryContainer.copy(alpha = 0.95f) else Color.Transparent,
+        animationSpec = tween(200),
+        label = "lyric-highlight",
+    )
+    val verticalPadding by animateDpAsState(
+        targetValue = if (active) 8.dp else 4.dp,
+        animationSpec = tween(200),
+        label = "lyric-padding",
+    )
     val color = when {
         !synced -> Color.White.copy(alpha = 0.92f)
-        isCurrent -> Primary
-        isPast -> Color.White.copy(alpha = 0.65f)
-        else -> Muted
+        active -> Color.White
+        isPast -> Color.White.copy(alpha = 0.28f)
+        else -> Color.White.copy(alpha = 0.42f)
     }
-    Text(
-        text = line.text,
-        style = if (isCurrent) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium,
-        color = color,
-        textAlign = TextAlign.Center,
+    val textStyle = if (active) {
+        MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+    } else {
+        MaterialTheme.typography.bodySmall
+    }
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(enabled = clickable, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 5.dp),
-    )
+            .padding(horizontal = 4.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(18.dp))
+                .background(highlight)
+                .clickable(enabled = clickable, role = Role.Button, onClick = onClick)
+                .padding(horizontal = 12.dp, vertical = verticalPadding),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = line.text,
+                style = textStyle,
+                color = color,
+                textAlign = TextAlign.Center,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
 }
 
-private fun sourceLabel(lyrics: Lyrics): String = when {
-    lyrics.synced && lyrics.source == LyricsSource.ONLINE -> "在线识别 · 逐句同步"
-    lyrics.synced -> "本地歌词 · 逐句同步"
-    lyrics.source == LyricsSource.ONLINE -> "在线识别 · 纯文本"
-    else -> "本地歌词 · 纯文本"
-}
+private fun sourceLabel(lyrics: Lyrics): String =
+    if (lyrics.synced) "本地歌词 · 逐句同步" else "本地歌词 · 纯文本"

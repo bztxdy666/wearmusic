@@ -29,6 +29,14 @@ object SleepTimer {
      */
     val COMMAND: SessionCommand by lazy { SessionCommand(ACTION_SET, Bundle.EMPTY) }
 
+    /** 自定义时长范围（分钟） */
+    const val CUSTOM_MIN_MINUTES = 1
+    const val CUSTOM_MAX_MINUTES = 180
+    const val DEFAULT_CUSTOM_MINUTES = 25
+
+    fun clampCustomMinutes(minutes: Int): Int =
+        minutes.coerceIn(CUSTOM_MIN_MINUTES, CUSTOM_MAX_MINUTES)
+
     fun minutesToMillis(minutes: Int): Long = minutes.coerceAtLeast(1) * 60_000L
 
     fun remainingMs(endAtElapsedMs: Long, nowElapsedMs: Long): Long =
