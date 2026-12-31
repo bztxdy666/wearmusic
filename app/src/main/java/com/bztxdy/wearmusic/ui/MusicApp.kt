@@ -1,0 +1,123 @@
+package com.bztxdy.wearmusic.ui
+
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.wear.compose.material3.AppScaffold
+import com.bztxdy.wearmusic.MusicViewModel
+import com.bztxdy.wearmusic.data.MusicRepository
+
+private enum class Screen { LIST, PLAYER }
+
+/**
+ * 应用根界面：权限门禁 + 列表页 / 播放页切换。
+ */
+@Composable
+fun MusicApp(viewModel: MusicViewModel) {
+    val context = LocalContext.current
+    var hasPermission by remember { mutableStateOf(MusicRepository.hasAudioPermission(context)) }
+    var permissionDenied by rememberSaveable { mutableStateOf(false) }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { result ->
+        val audioGranted = result[MusicRepository.requiredAudioPermission()]
+            ?: MusicRepository.hasAudioPermission(context)
+        permissionDenied = !audioGranted
+        hasPermission = audioGranted
+    }
+
+    fun requestPermissions() {
+        val permissions = buildList {
+            add(MusicRepository.requiredAudioPermission())
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+        permissionLauncher.launch(permissions.toTypedArray())
+    }
+
+    // 用户可能去系统设置里授权后返回，每次回到前台都重新检查
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasPermission = MusicRepository.hasAudioPermission(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val songs by viewModel.songs.collectAsStateWithLifecycle()
+    val loading by viewModel.loading.collectAsStateWithLifecycle()
+    val error by viewModel.error.collectAsStateWithLifecycle()
+    val playerState by viewModel.playerState.collectAsStateWithLifecycle()
+
+    var screen by rememberSaveable { mutableStateOf(Screen.LIST) }
+
+    LaunchedEffect(hasPermission) {
+        if (hasPermission) viewModel.refresh()
+    }
+
+    if (!hasPermission) {
+        AppScaffold(containerColor = Color.Black) {
+            PermissionScreen(
+                denied = permissionDenied,
+                onRequest = ::requestPermissions,
+            )
+        }
+        return
+    }
+
+    AppScaffold(containerColor = Color.Black) {
+        if (screen == Screen.PLAYER && playerState.currentMediaId != null) {
+            BackHandler { screen = Screen.LIST }
+            PlayerScreen(
+                state = playerState,
+                albumId = playerState.albumId.takeIf { it > 0L }
+                    ?: songs.firstOrNull { it.mediaId == playerState.currentMediaId }?.albumId
+                    ?: 0L,
+                onBack = { screen = Screen.LIST },
+                onTogglePlay = viewModel::togglePlayPause,
+                onPrevious = viewModel::previous,
+                onNext = viewModel::next,
+                onSeek = viewModel::seekTo,
+                onSeekBy = viewModel::seekBy,
+                onToggleShuffle = viewModel::toggleShuffle,
+                onCycleRepeat = viewModel::cycleRepeat,
+                loadAlbumArt = viewModel::albumArt,
+            )
+        } else {
+            SongListScreen(
+                songs = songs,
+                loading = loading,
+                error = error,
+                playerState = playerState,
+                onSongClick = { song ->
+                    viewModel.play(song)
+                    screen = Screen.PLAYER
+                },
+                onRefresh = viewModel::refresh,
+                onOpenPlayer = { screen = Screen.PLAYER },
+                loadAlbumArt = viewModel::albumArt,
+            )
+        }
+    }
+}

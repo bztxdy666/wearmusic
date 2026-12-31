@@ -1,0 +1,240 @@
+package com.bztxdy.wearmusic.playback
+
+import android.content.ComponentName
+import android.content.Context
+import androidx.core.content.ContextCompat
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.bztxdy.wearmusic.data.Song
+import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+/**
+ * 界面与 [PlaybackService] 之间的桥梁：
+ * 通过 MediaController 发送播放指令，并把播放器状态汇聚成 [PlayerUiState]。
+ */
+class PlayerConnection(context: Context) {
+
+    private val appContext = context.applicationContext
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    private val _state = MutableStateFlow(PlayerUiState())
+    val state: StateFlow<PlayerUiState> = _state.asStateFlow()
+
+    private var controllerFuture: ListenableFuture<MediaController>? = null
+    private var controller: MediaController? = null
+    private var pendingPlay: Pair<List<Song>, Int>? = null
+    private var positionJob: Job? = null
+
+    private val listener = object : Player.Listener {
+        override fun onEvents(player: Player, events: Player.Events) {
+            publishState()
+        }
+    }
+
+    /** 绑定播放服务。重复调用无副作用。 */
+    fun connect() {
+        if (controller != null || controllerFuture != null) return
+
+        val token = SessionToken(
+            appContext,
+            ComponentName(appContext, PlaybackService::class.java),
+        )
+        val future = MediaController.Builder(appContext, token).buildAsync()
+        controllerFuture = future
+        future.addListener({
+            try {
+                val c = future.get()
+                controller = c
+                c.addListener(listener)
+                pendingPlay?.let { (songs, index) ->
+                    pendingPlay = null
+                    play(songs, index)
+                }
+                publishState()
+                startPositionUpdates()
+            } catch (e: Exception) {
+                // 服务连接失败（极少见）：清空状态，下次 connect() 可重试
+                controllerFuture = null
+                controller = null
+                publishState()
+            }
+        }, ContextCompat.getMainExecutor(appContext))
+    }
+
+    fun play(songs: List<Song>, startIndex: Int) {
+        if (songs.isEmpty()) return
+        val c = controller
+        if (c == null) {
+            pendingPlay = songs to startIndex
+            connect()
+            return
+        }
+        val items: List<MediaItem> = songs.map { it.toMediaItem() }
+        c.setMediaItems(items, startIndex.coerceIn(0, songs.lastIndex), 0L)
+        c.prepare()
+        c.play()
+    }
+
+    fun togglePlayPause() {
+        val c = controller ?: return
+        when {
+            c.playbackState == Player.STATE_ENDED -> {
+                c.seekTo(0L)
+                c.prepare()
+                c.play()
+            }
+            c.playbackState == Player.STATE_IDLE -> {
+                c.prepare()
+                c.play()
+            }
+            c.isPlaying -> c.pause()
+            else -> c.play()
+        }
+    }
+
+    fun next() {
+        val c = controller ?: return
+        if (c.mediaItemCount == 0) return
+        if (c.repeatMode == Player.REPEAT_MODE_ONE) {
+            // 单曲循环时手动下一首：绕过 repeat-one 找队列里的下一首
+            val nextIndex = c.currentTimeline.getNextWindowIndex(
+                c.currentMediaItemIndex,
+                Player.REPEAT_MODE_OFF,
+                c.shuffleModeEnabled,
+            )
+            if (nextIndex != C.INDEX_UNSET) c.seekTo(nextIndex, 0L)
+        } else if (c.hasNextMediaItem()) {
+            c.seekToNextMediaItem()
+        }
+    }
+
+    fun previous() {
+        val c = controller ?: return
+        if (c.mediaItemCount == 0) return
+        if (c.currentPosition > RESTART_THRESHOLD_MS) {
+            c.seekTo(0L)
+            return
+        }
+        if (c.repeatMode == Player.REPEAT_MODE_ONE) {
+            val prevIndex = c.currentTimeline.getPreviousWindowIndex(
+                c.currentMediaItemIndex,
+                Player.REPEAT_MODE_OFF,
+                c.shuffleModeEnabled,
+            )
+            if (prevIndex != C.INDEX_UNSET) c.seekTo(prevIndex, 0L) else c.seekTo(0L)
+        } else if (c.hasPreviousMediaItem()) {
+            c.seekToPreviousMediaItem()
+        } else {
+            c.seekTo(0L)
+        }
+    }
+
+    fun seekTo(positionMs: Long) {
+        val c = controller ?: return
+        val duration = c.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: return
+        val target = positionMs.coerceIn(0L, duration)
+        c.seekTo(target)
+        _state.value = _state.value.copy(positionMs = target)
+    }
+
+    fun seekBy(deltaMs: Long) {
+        val c = controller ?: return
+        seekTo((c.currentPosition + deltaMs).coerceAtLeast(0L))
+    }
+
+    fun toggleShuffle() {
+        val c = controller ?: return
+        c.shuffleModeEnabled = !c.shuffleModeEnabled
+    }
+
+    fun cycleRepeat() {
+        val c = controller ?: return
+        c.repeatMode = when (c.repeatMode) {
+            Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+            Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+            else -> Player.REPEAT_MODE_OFF
+        }
+    }
+
+    fun release() {
+        positionJob?.cancel()
+        controller?.removeListener(listener)
+        controllerFuture?.let { MediaController.releaseFuture(it) }
+        controllerFuture = null
+        controller = null
+        scope.cancel()
+    }
+
+    private fun startPositionUpdates() {
+        if (positionJob?.isActive == true) return
+        positionJob = scope.launch {
+            while (isActive) {
+                val c = controller
+                if (c != null) {
+                    val current = _state.value
+                    val position = c.currentPosition.coerceAtLeast(0L)
+                    val duration = c.duration.takeIf { it != C.TIME_UNSET && it > 0L }
+                        ?: current.durationMs
+                    if (position != current.positionMs ||
+                        duration != current.durationMs ||
+                        c.isPlaying != current.isPlaying
+                    ) {
+                        _state.value = current.copy(
+                            positionMs = position,
+                            durationMs = duration,
+                            isPlaying = c.isPlaying,
+                        )
+                    }
+                }
+                delay(if (controller?.isPlaying == true) 500L else 1000L)
+            }
+        }
+    }
+
+    private fun publishState() {
+        val c = controller
+        if (c == null) {
+            _state.value = _state.value.copy(connected = false)
+            return
+        }
+        val item = c.currentMediaItem
+        val metadata = item?.mediaMetadata
+        val duration = c.duration.takeIf { it != C.TIME_UNSET && it > 0L }
+            ?: metadata?.extras?.getLong(EXTRA_DURATION_MS, 0L)
+            ?: 0L
+        val albumId = metadata?.extras?.getLong(EXTRA_ALBUM_ID, 0L) ?: 0L
+        _state.value = PlayerUiState(
+            connected = true,
+            isPlaying = c.isPlaying,
+            playbackState = c.playbackState,
+            currentMediaId = item?.mediaId,
+            title = metadata?.title?.toString().orEmpty(),
+            artist = metadata?.artist?.toString().orEmpty(),
+            albumId = albumId,
+            durationMs = duration,
+            positionMs = c.currentPosition.coerceAtLeast(0L),
+            shuffleEnabled = c.shuffleModeEnabled,
+            repeatMode = c.repeatMode,
+            hasNext = c.hasNextMediaItem(),
+            hasPrevious = c.hasPreviousMediaItem(),
+        )
+    }
+
+    private companion object {
+        const val RESTART_THRESHOLD_MS = 3_000L
+    }
+}
