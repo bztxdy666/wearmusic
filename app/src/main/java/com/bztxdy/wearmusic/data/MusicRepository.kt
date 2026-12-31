@@ -83,6 +83,7 @@ class MusicRepository(context: Context) {
                     uri = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI.buildUpon()
                         .appendPath(id.toString())
                         .build(),
+                    fileName = displayName,
                 )
             }
         }

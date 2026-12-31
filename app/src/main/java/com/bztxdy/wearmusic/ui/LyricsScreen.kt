@@ -1,0 +1,244 @@
+package com.bztxdy.wearmusic.ui
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Lyrics
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
+import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
+import androidx.wear.compose.material3.Icon
+import androidx.wear.compose.material3.MaterialTheme
+import androidx.wear.compose.material3.ScreenScaffold
+import androidx.wear.compose.material3.Text
+import com.bztxdy.wearmusic.data.LyricLine
+import com.bztxdy.wearmusic.data.Lyrics
+import com.bztxdy.wearmusic.data.LyricsSource
+import com.bztxdy.wearmusic.playback.PlayerUiState
+import com.bztxdy.wearmusic.ui.components.CircleIconButton
+import com.bztxdy.wearmusic.ui.components.PillButton
+import com.bztxdy.wearmusic.ui.theme.Mint
+import com.bztxdy.wearmusic.ui.theme.Muted
+import com.bztxdy.wearmusic.ui.theme.OnMint
+import com.bztxdy.wearmusic.ui.theme.Panel
+
+/** 歌词列表前面固定有「标题栏 + 来源标签」两项，用于计算自动滚动目标。 */
+private const val LYRICS_HEADER_ITEMS = 2
+
+/**
+ * 歌词页：逐句高亮当前歌词并自动滚动；点按任意一句可跳到该时间点。
+ * 支持同步（LRC）歌词与纯文本歌词。
+ */
+@Composable
+fun LyricsScreen(
+    state: LyricsUiState,
+    playerState: PlayerUiState,
+    onBack: () -> Unit,
+    onRetry: () -> Unit,
+    onSeek: (Long) -> Unit,
+) {
+    val listState = rememberScalingLazyListState()
+    val lyrics = (state as? LyricsUiState.Loaded)?.lyrics
+    val synced = lyrics?.synced == true
+    val currentLineIndex = if (lyrics != null && synced) lyrics.indexAt(playerState.positionMs) else -1
+
+    // 当前行变化时自动滚动到屏幕中央（初始进入时如果已经播到中途也会定位过去）
+    LaunchedEffect(currentLineIndex, lyrics) {
+        if (lyrics != null && lyrics.synced && currentLineIndex >= 0) {
+            listState.animateScrollToItem(currentLineIndex + LYRICS_HEADER_ITEMS)
+        }
+    }
+
+    ScreenScaffold(scrollState = listState) { contentPadding ->
+        ScalingLazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            contentPadding = contentPadding,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            item(key = "header") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CircleIconButton(
+                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = "返回播放页",
+                        onClick = onBack,
+                        size = 30.dp,
+                        containerColor = Panel,
+                        contentColor = Color.White,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "歌词",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = Color.White,
+                        )
+                        Text(
+                            text = listOf(playerState.title, playerState.artist)
+                                .filter { it.isNotBlank() }
+                                .joinToString(" · "),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Muted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+
+            when (state) {
+                LyricsUiState.Idle, LyricsUiState.Loading -> item(key = "loading") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Lyrics,
+                            contentDescription = null,
+                            tint = Mint,
+                            modifier = Modifier.size(28.dp),
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = "正在识别歌词…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Muted,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+
+                is LyricsUiState.NotFound -> item(key = "not-found") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Lyrics,
+                            contentDescription = null,
+                            tint = Muted,
+                            modifier = Modifier.size(28.dp),
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = state.message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.White,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = "点下方按钮联网重新识别；也可以把同名 .lrc 歌词文件放到手表的 lyrics 目录（见 README）。",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Muted,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        PillButton(
+                            text = "重新识别",
+                            onClick = onRetry,
+                            containerColor = Mint,
+                            contentColor = OnMint,
+                        )
+                    }
+                }
+
+                is LyricsUiState.Loaded -> {
+                    item(key = "source") {
+                        Text(
+                            text = sourceLabel(state.lyrics),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Mint.copy(alpha = 0.85f),
+                        )
+                    }
+                    val lines = state.lyrics.lines
+                    items(count = lines.size, key = { "line-$it" }) { index ->
+                        val line = lines[index]
+                        LyricLineItem(
+                            line = line,
+                            synced = state.lyrics.synced,
+                            isCurrent = state.lyrics.synced && index == currentLineIndex,
+                            isPast = state.lyrics.synced && currentLineIndex >= 0 && index < currentLineIndex,
+                            onClick = { line.timeMs?.let(onSeek) },
+                        )
+                    }
+                    item(key = "retry") {
+                        PillButton(
+                            text = "重新识别",
+                            onClick = onRetry,
+                            modifier = Modifier.padding(top = 6.dp),
+                            containerColor = Panel,
+                            contentColor = Mint,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LyricLineItem(
+    line: LyricLine,
+    synced: Boolean,
+    isCurrent: Boolean,
+    isPast: Boolean,
+    onClick: () -> Unit,
+) {
+    val clickable = synced && line.timeMs != null
+    val color = when {
+        !synced -> Color.White.copy(alpha = 0.92f)
+        isCurrent -> Mint
+        isPast -> Color.White.copy(alpha = 0.65f)
+        else -> Muted
+    }
+    Text(
+        text = line.text,
+        style = if (isCurrent) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium,
+        color = color,
+        textAlign = TextAlign.Center,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(enabled = clickable, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 5.dp),
+    )
+}
+
+private fun sourceLabel(lyrics: Lyrics): String = when {
+    lyrics.synced && lyrics.source == LyricsSource.ONLINE -> "在线识别 · 逐句同步"
+    lyrics.synced -> "本地歌词 · 逐句同步"
+    lyrics.source == LyricsSource.ONLINE -> "在线识别 · 纯文本"
+    else -> "本地歌词 · 纯文本"
+}

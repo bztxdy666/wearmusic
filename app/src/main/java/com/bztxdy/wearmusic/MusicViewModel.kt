@@ -1,13 +1,16 @@
 package com.bztxdy.wearmusic
 
 import android.app.Application
+import android.net.Uri
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.bztxdy.wearmusic.data.MusicRepository
 import com.bztxdy.wearmusic.data.Song
+import com.bztxdy.wearmusic.lyrics.LyricsRepository
 import com.bztxdy.wearmusic.playback.PlayerConnection
 import com.bztxdy.wearmusic.playback.PlayerUiState
+import com.bztxdy.wearmusic.ui.LyricsUiState
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -17,9 +20,16 @@ import kotlinx.coroutines.launch
 class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository = MusicRepository(application)
+    private val lyricsRepository = LyricsRepository(application)
     private val connection = PlayerConnection(application)
 
     val playerState: StateFlow<PlayerUiState> = connection.state
+
+    private val _lyricsState = MutableStateFlow<LyricsUiState>(LyricsUiState.Idle)
+    val lyricsState: StateFlow<LyricsUiState> = _lyricsState.asStateFlow()
+
+    private var lyricsJob: Job? = null
+    private var lyricsRequestKey: String? = null
 
     private val _songs = MutableStateFlow<List<Song>>(emptyList())
     val songs: StateFlow<List<Song>> = _songs.asStateFlow()
@@ -77,6 +87,50 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     suspend fun albumArt(albumId: Long, sizePx: Int): ImageBitmap? =
         repository.loadAlbumArt(albumId, sizePx)
+
+    /**
+     * 为当前播放的歌曲识别并加载歌词：本地 LRC/文本文件 → 在线缓存 → LRCLIB 在线识别。
+     * 同一首歌不会重复请求；[forceRefresh] 为 true 时忽略本地与缓存，直接重新在线识别。
+     */
+    fun loadLyrics(forceRefresh: Boolean = false) {
+        val st = connection.state.value
+        val mediaId = st.currentMediaId ?: return
+        val requestKey = "$mediaId|$forceRefresh"
+        if (lyricsRequestKey == requestKey) return
+        val song = currentSong(st, mediaId) ?: return
+        lyricsRequestKey = requestKey
+        lyricsJob?.cancel()
+        lyricsJob = viewModelScope.launch {
+            _lyricsState.value = LyricsUiState.Loading
+            val result = runCatching { lyricsRepository.loadLyrics(song, forceRefresh) }
+            val lyrics = result.getOrNull()
+            _lyricsState.value = when {
+                result.isFailure -> LyricsUiState.NotFound(
+                    "歌词识别失败：${result.exceptionOrNull()?.message ?: "网络不可用"}",
+                )
+                lyrics == null -> LyricsUiState.NotFound("没有找到这首歌的歌词")
+                else -> LyricsUiState.Loaded(lyrics)
+            }
+            // 记住已完成，避免回到歌词页时重复请求（用户仍可点「重新识别」）
+            lyricsRequestKey = "$mediaId|false"
+        }
+    }
+
+    private fun currentSong(st: PlayerUiState, mediaId: String): Song? {
+        _songs.value.firstOrNull { it.mediaId == mediaId }?.let { return it }
+        if (st.title.isBlank()) return null
+        // 列表尚未就绪时用播放器元数据兜底
+        return Song(
+            id = mediaId.hashCode().toLong(),
+            title = st.title,
+            artist = st.artist,
+            album = "",
+            albumId = st.albumId,
+            durationMs = st.durationMs,
+            uri = Uri.parse(mediaId),
+            fileName = "",
+        )
+    }
 
     override fun onCleared() {
         connection.release()

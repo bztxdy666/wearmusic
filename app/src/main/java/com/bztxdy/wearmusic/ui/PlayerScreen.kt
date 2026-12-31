@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
@@ -76,6 +77,7 @@ fun PlayerScreen(
     onSeekBy: (Long) -> Unit,
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
+    onOpenLyrics: () -> Unit,
     loadAlbumArt: suspend (Long, Int) -> ImageBitmap?,
 ) {
     val listState = rememberScalingLazyListState()
@@ -115,6 +117,15 @@ fun PlayerScreen(
                         text = "正在播放",
                         style = MaterialTheme.typography.labelMedium,
                         color = Muted,
+                        modifier = Modifier.weight(1f),
+                    )
+                    CircleIconButton(
+                        imageVector = Icons.Rounded.Lyrics,
+                        contentDescription = "查看歌词",
+                        onClick = onOpenLyrics,
+                        size = 32.dp,
+                        containerColor = Panel,
+                        contentColor = Mint,
                     )
                 }
             }

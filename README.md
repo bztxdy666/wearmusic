@@ -1,6 +1,6 @@
 # 腕上音乐 · Wear OS 本地音乐播放器
 
-一个纯本地、离线可用的 Wear OS 音乐播放器：扫描手表里的音频文件，在手表上直接浏览、播放、切歌，支持后台播放与系统媒体控制。
+一个 Wear OS 音乐播放器：扫描手表里的音频文件，在手表上直接浏览、播放、切歌，支持后台播放与系统媒体控制，并带有**歌词显示与歌词识别**（本地 LRC 文件自动匹配 + 在线识别兜底）。
 
 使用 **Kotlin + Jetpack Compose for Wear OS (Material 3) + Media3 (ExoPlayer)** 编写，界面针对圆形手表屏幕设计。
 
@@ -15,6 +15,12 @@
   - 随机播放开关
   - 后退 10 秒 / 前进 10 秒
   - 循环模式：关闭 → 列表循环 → 单曲循环
+- **歌词显示与识别**：
+  - 播放页右上角「词」按钮进入歌词页，自动识别当前歌曲的歌词
+  - 识别顺序：本地 `lyrics/` 目录下的 `.lrc` / `.txt`（按音频文件名、「歌手 - 歌名」、歌名自动匹配）→ 之前在线识别的缓存 → [LRCLIB](https://lrclib.net) 在线识别（按歌名/歌手/专辑/时长匹配），结果会缓存，之后离线也能看
+  - 同步歌词（带时间戳）逐句高亮当前句、自动滚动居中，点按任意一句可跳到该时间点
+  - 纯文本歌词（无时间戳）整页展示
+  - 未找到或识别失败时显示原因，可点「重新识别」强制联网重新匹配
 - **后台播放**：`MediaSessionService` + ExoPlayer，退出界面后继续播放，并在系统媒体通知 / 媒体面板 / 蓝牙耳机上可控制。
 - **音频焦点**：来电或其他应用播放时自动暂停；耳机拔出自动暂停。
 - **权限引导**：首次进入引导授权；被拒绝后可重新授权，或去系统设置开启后返回自动刷新。
@@ -26,7 +32,8 @@
 | --- | --- |
 | 权限引导页 | 申请读取音频权限（Android 13+ 为 `READ_MEDIA_AUDIO`，Android 11/12 为 `READ_EXTERNAL_STORAGE`） |
 | 歌曲列表页 | 本地音乐列表、正在播放条、重新扫描 |
-| 播放页 | 封面 + 环形进度、可拖动进度条、播放控制、随机/循环 |
+| 播放页 | 封面 + 环形进度、可拖动进度条、播放控制、随机/循环、右上角歌词入口 |
+| 歌词页 | 逐句高亮 + 自动滚动（同步歌词）/ 纯文本展示，点按歌词跳转，底部「重新识别」 |
 
 > 配色：纯黑 OLED 背景 + 薄荷绿主色（`#6FE7C8`）。
 
@@ -59,7 +66,12 @@ wearmusic/
 │       │   │   ├── MusicViewModel.kt           # 界面状态：歌曲列表 + 播放器连接
 │       │   │   ├── data/
 │       │   │   │   ├── Song.kt                 # 歌曲模型 + 专辑封面 Uri
+│       │   │   │   ├── Lyrics.kt               # 歌词模型（行、来源、当前行计算）
 │       │   │   │   └── MusicRepository.kt      # MediaStore 扫描、封面加载、权限判断
+│       │   │   ├── lyrics/
+│       │   │   │   ├── LrcParser.kt            # LRC / 纯文本歌词解析
+│       │   │   │   ├── LyricsMatcher.kt        # 歌词文件名与歌曲自动匹配
+│       │   │   │   └── LyricsRepository.kt     # 本地歌词 / 缓存 / LRCLIB 在线识别
 │       │   │   ├── playback/
 │       │   │   │   ├── PlaybackService.kt      # MediaSessionService + ExoPlayer
 │       │   │   │   ├── PlayerConnection.kt     # MediaController 封装，输出 StateFlow 状态
@@ -70,11 +82,13 @@ wearmusic/
 │       │   │   │   ├── PermissionScreen.kt
 │       │   │   │   ├── SongListScreen.kt
 │       │   │   │   ├── PlayerScreen.kt
+│       │   │   │   ├── LyricsScreen.kt         # 歌词页
+│       │   │   │   ├── LyricsUiState.kt
 │       │   │   │   ├── components/             # AlbumArt、圆形/胶囊按钮
 │       │   │   │   └── theme/Theme.kt          # 配色
 │       │   │   └── util/TimeFormat.kt          # 时长格式化
 │       │   └── res/                            # 图标、主题、字符串
-│       └── test/java/.../TimeFormatTest.kt     # 单元测试
+│       └── test/java/.../                      # 单元测试（时长格式化、歌词解析、歌词匹配）
 ├── gradle/libs.versions.toml                   # 版本目录
 ├── settings.gradle.kts
 ├── build.gradle.kts
@@ -130,6 +144,31 @@ adb shell content call --uri content://media --method scan_volume --arg external
 > 提示：如果扫描不到，请确认文件不是仅带 `.mp3` 后缀的非音频文件、时长大于 10 秒，并且已在应用内授予「音乐和音频」权限。
 > 也可以使用手表上的文件传输工具把音乐放到 Music 目录，再回到应用重新扫描。
 
+## 歌词识别与本地歌词
+
+播放页右上角的「词」按钮进入歌词页，进入时会**自动识别**当前歌曲的歌词，无需手动操作。识别顺序：
+
+1. **本地歌词文件**（离线优先）：应用专属目录
+   `/sdcard/Android/data/com.bztxdy.wearmusic/files/lyrics/` 下的 `.lrc` / `.txt`（UTF-8）。
+   按以下优先级自动匹配当前歌曲：
+   - 与音频文件同名的歌词文件（如 `晴天.flac` ↔ `晴天.lrc`）
+   - 「歌手 - 歌名」/「歌名 - 歌手」（如 `周杰伦 - 晴天.lrc`）
+   - 歌词文件名等于歌名，或包含歌名（同时包含歌手优先）
+   - 歌词文件名包含于音频文件名
+2. **在线缓存**：之前在线识别过的结果保存在 `files/lyrics_cache/`，离线也能显示。
+3. **在线识别**：调用 [LRCLIB](https://lrclib.net) 开放接口（`/api/get` 精确匹配 → `/api/search` 模糊匹配，按时长最接近优先），
+   优先取带时间轴的 `syncedLyrics`，没有则用 `plainLyrics`。识别结果会写入缓存。
+
+```bash
+# 往手表放本地歌词示例（目录不存在时先创建）
+adb shell mkdir -p /sdcard/Android/data/com.bztxdy.wearmusic/files/lyrics
+adb push 晴天.lrc /sdcard/Android/data/com.bztxdy.wearmusic/files/lyrics/
+```
+
+支持的 LRC 写法：`[mm:ss.xx]` / `[mm:ss.xxx]` / `[mm:ss]` 时间标签、一行多个时间标签、`[offset:±毫秒]` 全局偏移、
+增强 LRC 的 `<mm:ss.xx>` 逐字标签（解析时去掉，只保留文字）；没有任何时间标签时按纯文本歌词展示。
+歌词页底部有「重新识别」按钮，会忽略本地文件与缓存直接联网重新匹配。
+
 ## 使用说明
 
 - **歌曲列表**：上下滑动（或旋转表冠）浏览，点按任意歌曲即从该曲开始按列表顺序播放，并自动进入播放页。
@@ -139,6 +178,7 @@ adb shell content call --uri content://media --method scan_volume --arg external
   - 「上一首 / 下一首」在单曲循环模式下也会切歌；自然播完时仍按循环模式执行
   - 进度条可**左右拖动**，松手后跳转到对应位置
   - 随机、循环按钮点亮（薄荷绿）表示已开启
+- **歌词**：播放页点右上角「词」进入歌词页；同步歌词会随播放进度逐句高亮并自动滚动居中，点按某句可跳到该时间点；底部「重新识别」可重新联网匹配。
 - **返回**：播放页左上角向下箭头或系统返回手势回到列表；退出界面后音乐继续在后台播放。
 - **系统媒体控制**：下拉快捷面板的媒体卡片 / 蓝牙耳机按键均可控制播放。
 
@@ -150,11 +190,14 @@ adb shell content call --uri content://media --method scan_volume --arg external
 | `FOREGROUND_SERVICE`、`FOREGROUND_SERVICE_MEDIA_PLAYBACK` | 后台播放的前台服务 |
 | `WAKE_LOCK` | 息屏时保持播放 |
 | `POST_NOTIFICATIONS`（Android 13+） | 显示媒体播放通知（系统媒体卡片），授权页会与音频权限一并申请 |
+| `INTERNET` | 本地没有歌词时联网识别（LRCLIB）；本地歌词与缓存命中时不联网 |
 
-应用不联网、不上传任何数据。
+应用不收集、不上传任何用户数据：联网仅用于向 LRCLIB 发送当前歌曲的歌名、歌手、专辑、时长以查询歌词，结果只缓存在本机应用目录。
 
 ## 已知限制与后续可做
 
 - 目前按「全部歌曲」平铺展示，后续可加专辑 / 艺术家分组、搜索、收藏与歌单。
 - 目前仅支持 MediaStore 中已索引的音频；如果设备上缺少媒体扫描服务，可再补充 SAF 文件选择导入。
 - 手表性能有限，封面加载使用 `ContentResolver.loadThumbnail` + 内存 LRU 缓存，避免占用过多内存。
+- 在线歌词依赖 LRCLIB 曲库，冷门歌曲或翻唱版本可能匹配不到，可手动放同名 `.lrc` 本地歌词；未做音频语音识别转写。
+- 在线识别只在进入歌词页或点「重新识别」时发起；离线且无本地歌词时会提示失败，可重试。

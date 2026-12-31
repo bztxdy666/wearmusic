@@ -23,7 +23,7 @@ import androidx.wear.compose.material3.AppScaffold
 import com.bztxdy.wearmusic.MusicViewModel
 import com.bztxdy.wearmusic.data.MusicRepository
 
-private enum class Screen { LIST, PLAYER }
+private enum class Screen { LIST, PLAYER, LYRICS }
 
 /**
  * 应用根界面：权限门禁 + 列表页 / 播放页切换。
@@ -69,6 +69,7 @@ fun MusicApp(viewModel: MusicViewModel) {
     val loading by viewModel.loading.collectAsStateWithLifecycle()
     val error by viewModel.error.collectAsStateWithLifecycle()
     val playerState by viewModel.playerState.collectAsStateWithLifecycle()
+    val lyricsState by viewModel.lyricsState.collectAsStateWithLifecycle()
 
     var screen by rememberSaveable { mutableStateOf(Screen.LIST) }
 
@@ -87,7 +88,18 @@ fun MusicApp(viewModel: MusicViewModel) {
     }
 
     AppScaffold(containerColor = Color.Black) {
-        if (screen == Screen.PLAYER && playerState.currentMediaId != null) {
+        if (screen == Screen.LYRICS && playerState.currentMediaId != null) {
+            BackHandler { screen = Screen.PLAYER }
+            // 进入歌词页或切歌时自动识别歌词
+            LaunchedEffect(playerState.currentMediaId) { viewModel.loadLyrics() }
+            LyricsScreen(
+                state = lyricsState,
+                playerState = playerState,
+                onBack = { screen = Screen.PLAYER },
+                onRetry = { viewModel.loadLyrics(forceRefresh = true) },
+                onSeek = viewModel::seekTo,
+            )
+        } else if (screen == Screen.PLAYER && playerState.currentMediaId != null) {
             BackHandler { screen = Screen.LIST }
             PlayerScreen(
                 state = playerState,
@@ -102,6 +114,7 @@ fun MusicApp(viewModel: MusicViewModel) {
                 onSeekBy = viewModel::seekBy,
                 onToggleShuffle = viewModel::toggleShuffle,
                 onCycleRepeat = viewModel::cycleRepeat,
+                onOpenLyrics = { screen = Screen.LYRICS },
                 loadAlbumArt = viewModel::albumArt,
             )
         } else {

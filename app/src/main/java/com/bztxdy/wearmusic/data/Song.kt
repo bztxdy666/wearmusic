@@ -14,6 +14,8 @@ data class Song(
     val albumId: Long,
     val durationMs: Long,
     val uri: Uri,
+    /** 音频文件名（如「晴天.flac」），用于匹配同名的本地歌词文件。 */
+    val fileName: String = "",
 ) {
     /** 在播放队列中唯一标识一首歌，直接用 content Uri 字符串。 */
     val mediaId: String get() = uri.toString()
