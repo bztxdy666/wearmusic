@@ -10,6 +10,7 @@
 ![Version](https://img.shields.io/badge/Version-v1.20.0-E1BEE7?style=for-the-badge)
 ![APK](https://img.shields.io/badge/APK-3.9MB%20%C2%B7%20R8-311B92?style=for-the-badge)
 ![Min SDK](https://img.shields.io/badge/minSdk-30-8E24AA?style=for-the-badge&logo=android&logoColor=white)
+![License](https://img.shields.io/badge/License-MIT-yellow?style=for-the-badge&logo=opensourceinitiative&logoColor=black)
 
 [**⬇️ 下载最新版 APK**](https://github.com/bztxdy666/wearmusic/releases/latest) · [**📦 所有版本**](https://github.com/bztxdy666/wearmusic/releases)
 
@@ -227,6 +228,10 @@ echo "sdk.dir=/path/to/Android/sdk" > local.properties
 - 在线歌词来自 LRCLIB 与网易云公开接口（非官方开放 API），可能随服务调整失效；不提供音频语音识别转写。
 - 本地歌词匹配只看文件名，建议歌词与音频同名；没有歌手元数据的歌曲在线匹配依赖时长，时长缺失或版本差异过大可能匹配不到。
 - 无线传歌需要手表和手机处于同一个 Wi-Fi 局域网。
+
+## 📄 开源协议
+
+本项目基于 [MIT License](LICENSE) 开源，你可以自由使用、修改和分发，只需保留版权声明。
 
 ## 🙏 致谢
 
