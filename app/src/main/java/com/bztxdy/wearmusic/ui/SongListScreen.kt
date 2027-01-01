@@ -2,6 +2,7 @@ package com.bztxdy.wearmusic.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -21,11 +22,15 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -61,10 +66,14 @@ fun SongListScreen(
     onOpenPlayer: () -> Unit,
     onOpenStats: () -> Unit,
     onOpenSearch: () -> Unit,
+    onExit: () -> Unit,
     loadAlbumArt: suspend (Long, Int) -> ImageBitmap?,
 ) {
     val listState = rememberScalingLazyListState()
+    val currentOnExit by rememberUpdatedState(onExit)
+    val exitSwipePx = with(LocalDensity.current) { 56.dp.toPx() }
 
+    ScaffoldGestureBox(thresholdPx = exitSwipePx, currentOnExit = currentOnExit) {
     ScreenScaffold(scrollState = listState) { contentPadding ->
         ScalingLazyColumn(
             state = listState,
@@ -171,6 +180,34 @@ fun SongListScreen(
                 }
             }
         }
+    }
+    }
+}
+
+/** 首页右滑退出应用的手势容器（系统右滑关闭手势已关闭，这里补回「右滑退出」的手表习惯）。 */
+@Composable
+private fun ScaffoldGestureBox(
+    thresholdPx: Float,
+    currentOnExit: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    androidx.compose.foundation.layout.Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .pointerInput(thresholdPx) {
+                var totalDx = 0f
+                detectHorizontalDragGestures(
+                    onDragStart = { totalDx = 0f },
+                    onDragCancel = { totalDx = 0f },
+                    onDragEnd = { if (totalDx > thresholdPx) currentOnExit() },
+                    onHorizontalDrag = { change, dragAmount ->
+                        totalDx += dragAmount
+                        change.consume()
+                    },
+                )
+            },
+    ) {
+        content()
     }
 }
 

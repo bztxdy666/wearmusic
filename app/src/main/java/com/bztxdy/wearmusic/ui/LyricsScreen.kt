@@ -7,6 +7,7 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,6 +42,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
@@ -193,6 +196,9 @@ fun LyricsScreen(
         -1
     }
 
+    val currentOnBack by rememberUpdatedState(onBack)
+    val swipeBackThresholdPx = with(LocalDensity.current) { 40.dp.toPx() }
+
     // 切歌/切歌词版本/歌词变了：退出对齐模式并清空选中
     LaunchedEffect(lyrics) {
         alignMode = false
@@ -209,7 +215,24 @@ fun LyricsScreen(
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            // 右滑返回播放页（系统右滑关闭手势已关闭，这里自己检测；弹出面板/对齐模式下不触发）
+            .pointerInput(alignMode, showVersions, showAdjuster) {
+                if (alignMode || showVersions || showAdjuster) return@pointerInput
+                var totalDx = 0f
+                detectHorizontalDragGestures(
+                    onDragStart = { totalDx = 0f },
+                    onDragCancel = { totalDx = 0f },
+                    onDragEnd = { if (totalDx > swipeBackThresholdPx) currentOnBack() },
+                    onHorizontalDrag = { change, dragAmount ->
+                        totalDx += dragAmount
+                        change.consume()
+                    },
+                )
+            },
+    ) {
         ScreenScaffold(scrollState = listState) { contentPadding ->
             ScalingLazyColumn(
                 state = listState,

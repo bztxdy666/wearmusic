@@ -219,6 +219,7 @@ fun MusicApp(viewModel: MusicViewModel) {
                             onOpenPlayer = { screen = Screen.PLAYER },
                             onOpenStats = { screen = Screen.STATS },
                             onOpenSearch = { screen = Screen.SEARCH },
+                            onExit = { (context as? android.app.Activity)?.finish() },
                             loadAlbumArt = viewModel::albumArt,
                         )
                     }

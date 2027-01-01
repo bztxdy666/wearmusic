@@ -5,5 +5,7 @@
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowLightStatusBar">false</item>
+        <!-- 关闭系统「右滑返回/关闭」手势：播放页改用自定义下滑返回列表，避免右滑与进度条冲突 -->
+        <item name="android:windowSwipeToDismiss">false</item>
     </style>
 </resources>
