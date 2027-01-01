@@ -35,7 +35,8 @@ import com.bztxdy.wearmusic.data.MusicRepository
 import com.bztxdy.wearmusic.ui.components.ExpressiveBackground
 import com.bztxdy.wearmusic.ui.theme.Ink
 
-private enum class Screen { LIST, PLAYER, LYRICS, STATS }
+// 顺序决定过渡动画方向：ordinal 变大 = 前进（从右滑入），变小 = 返回（向右滑出）
+private enum class Screen { LIST, SEARCH, STATS, PLAYER, LYRICS }
 
 /**
  * 应用根界面：权限门禁 + 列表页 / 播放页切换。
@@ -86,6 +87,7 @@ fun MusicApp(viewModel: MusicViewModel) {
     val volume by viewModel.volume.collectAsStateWithLifecycle()
     val customSleepMinutes by viewModel.customSleepMinutes.collectAsStateWithLifecycle()
     val listenStats by viewModel.listenStats.collectAsStateWithLifecycle()
+    val lyricsCacheCount by viewModel.lyricsCacheCount.collectAsStateWithLifecycle()
 
     var screen by rememberSaveable { mutableStateOf(Screen.LIST) }
 
@@ -145,6 +147,8 @@ fun MusicApp(viewModel: MusicViewModel) {
                             state = lyricsState,
                             playerState = playerState,
                             offsetMs = lyricsOffsetMs,
+                            cachedCount = lyricsCacheCount,
+                            onClearCache = viewModel::clearLyricsCache,
                             onBack = { screen = Screen.PLAYER },
                             onRetry = { viewModel.loadLyrics(forceRefresh = true) },
                             onSeek = viewModel::seekTo,
@@ -188,6 +192,19 @@ fun MusicApp(viewModel: MusicViewModel) {
                         StatsScreen(stats = listenStats, onBack = { screen = Screen.LIST })
                     }
 
+                    Screen.SEARCH -> {
+                        SearchScreen(
+                            songs = songs,
+                            playerState = playerState,
+                            onBack = { screen = Screen.LIST },
+                            onSongClick = { song ->
+                                viewModel.play(song)
+                                screen = Screen.PLAYER
+                            },
+                            loadAlbumArt = viewModel::albumArt,
+                        )
+                    }
+
                     Screen.LIST -> {
                         SongListScreen(
                             songs = songs,
@@ -201,6 +218,7 @@ fun MusicApp(viewModel: MusicViewModel) {
                             onRefresh = viewModel::refresh,
                             onOpenPlayer = { screen = Screen.PLAYER },
                             onOpenStats = { screen = Screen.STATS },
+                            onOpenSearch = { screen = Screen.SEARCH },
                             loadAlbumArt = viewModel::albumArt,
                         )
                     }

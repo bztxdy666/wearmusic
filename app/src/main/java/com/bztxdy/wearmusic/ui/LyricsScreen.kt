@@ -31,6 +31,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -97,6 +98,8 @@ fun LyricsScreen(
     state: LyricsUiState,
     playerState: PlayerUiState,
     offsetMs: Long,
+    cachedCount: Int,
+    onClearCache: () -> Unit,
     onBack: () -> Unit,
     onRetry: () -> Unit,
     onSeek: (Long) -> Unit,
@@ -139,25 +142,26 @@ fun LyricsScreen(
     val synced = lyrics?.synced == true
     val allLines = lyrics?.lines.orEmpty()
 
-    // 每 100ms 刷新「此刻播放位置」，让换句更跟手；播放中按经过的真实时间往前推算（不是 0.5 秒一跳）
-    var nowElapsedMs by remember { mutableStateOf(SystemClock.elapsedRealtime()) }
-    LaunchedEffect(playerState.isPlaying) {
+    // 每 100ms 按「经过的真实时间」推算此刻播放位置并算出当前句；只在「换句」时才更新状态，
+    // 这样整页不会每秒重组 10 次（之前每 100ms 更新一次顶层状态，列表和所有歌词行跟着重组，滑动/动画发卡）
+    val latestPlayer by rememberUpdatedState(playerState)
+    val currentLineIndex by produceState(initialValue = -1, lyrics, synced, offsetMs) {
         while (true) {
-            nowElapsedMs = SystemClock.elapsedRealtime()
-            delay(if (playerState.isPlaying) 100L else 500L)
+            val p = latestPlayer
+            value = if (lyrics != null && synced) {
+                val pos = LyricsSync.estimatedPosition(
+                    positionMs = p.positionMs,
+                    isPlaying = p.isPlaying,
+                    updatedAtElapsedMs = p.positionUpdatedAtMs,
+                    nowElapsedMs = SystemClock.elapsedRealtime(),
+                    durationMs = p.durationMs,
+                )
+                LyricsSync.indexAt(lyrics, pos, offsetMs)
+            } else {
+                -1
+            }
+            delay(if (p.isPlaying) 100L else 400L)
         }
-    }
-    val estimatedPosMs = LyricsSync.estimatedPosition(
-        positionMs = playerState.positionMs,
-        isPlaying = playerState.isPlaying,
-        updatedAtElapsedMs = playerState.positionUpdatedAtMs,
-        nowElapsedMs = nowElapsedMs,
-        durationMs = playerState.durationMs,
-    )
-    val currentLineIndex = if (lyrics != null && synced) {
-        LyricsSync.indexAt(lyrics, estimatedPosMs, offsetMs)
-    } else {
-        -1
     }
     // 当前时间戳（同一时间戳的多行=中英双语一组，一起高亮、一起涂色）
     val currentTimeMs: Long? = if (synced && currentLineIndex >= 0) {
@@ -322,7 +326,7 @@ fun LyricsScreen(
                             )
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                text = "已自动查找：本地 lyrics 目录 → 音频内嵌歌词 → LRCLIB → 网易云音乐，都没匹配到。也可以把同名 .lrc 放到手表的 lyrics 目录（见 README）。",
+                                text = "已自动查找：本地 lyrics 目录 → 音频内嵌歌词 → 歌词缓存 → LRCLIB → 网易云音乐，都没匹配到。也可以把同名 .lrc 放到手表的 lyrics 目录（见 README）。",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Muted,
                                 textAlign = TextAlign.Center,
@@ -481,6 +485,8 @@ fun LyricsScreen(
             VersionSheet(
                 versions = state.versions,
                 selectedKey = state.selectedKey,
+                cachedCount = cachedCount,
+                onClearCache = onClearCache,
                 canGrantPublic = !publicAccess,
                 onGrantPublic = {
                     showVersions = false
@@ -526,7 +532,7 @@ private fun rememberKaraokeProgress(
                 durationMs = p.durationMs,
             )
             progress = KaraokeTiming.progress(pos, offsetMs, startMs, endMs)
-            withFrameMillis { }
+            if (p.isPlaying) withFrameMillis { } else delay(120L)
         }
     }
     return progress
@@ -592,6 +598,8 @@ private fun AlignControls(
 private fun VersionSheet(
     versions: List<LyricsVersion>,
     selectedKey: String,
+    cachedCount: Int,
+    onClearCache: () -> Unit,
     canGrantPublic: Boolean,
     onGrantPublic: () -> Unit,
     onSelect: (String) -> Unit,
@@ -649,6 +657,34 @@ private fun VersionSheet(
                                 color = Primary,
                             )
                         }
+                    }
+                }
+            }
+            item(key = "sheet-cache") {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.padding(top = 6.dp),
+                ) {
+                    Text(
+                        text = if (cachedCount > 0) {
+                            "已缓存 $cachedCount 首歌词 · 断网也能看"
+                        } else {
+                            "识别到的歌词会自动缓存到手表"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Muted,
+                        textAlign = TextAlign.Center,
+                    )
+                    if (cachedCount > 0) {
+                        Spacer(Modifier.height(3.dp))
+                        PillButton(
+                            text = "清除歌词缓存",
+                            onClick = onClearCache,
+                            containerColor = Panel,
+                            contentColor = Color.White,
+                            horizontalPadding = 10.dp,
+                            verticalPadding = 5.dp,
+                        )
                     }
                 }
             }

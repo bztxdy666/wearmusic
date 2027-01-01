@@ -19,6 +19,7 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,6 +60,7 @@ fun SongListScreen(
     onRefresh: () -> Unit,
     onOpenPlayer: () -> Unit,
     onOpenStats: () -> Unit,
+    onOpenSearch: () -> Unit,
     loadAlbumArt: suspend (Long, Int) -> ImageBitmap?,
 ) {
     val listState = rememberScalingLazyListState()
@@ -93,6 +95,15 @@ fun SongListScreen(
                             color = Muted,
                         )
                     }
+                    CircleIconButton(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = "搜索本地歌曲",
+                        onClick = onOpenSearch,
+                        size = 32.dp,
+                        containerColor = PanelHigh,
+                        contentColor = Primary,
+                    )
+                    Spacer(Modifier.width(6.dp))
                     CircleIconButton(
                         imageVector = Icons.Rounded.BarChart,
                         contentDescription = "听歌统计",
@@ -196,7 +207,7 @@ private fun NowPlayingChip(
 }
 
 @Composable
-private fun SongItem(
+internal fun SongItem(
     song: Song,
     isCurrent: Boolean,
     isPlaying: Boolean,

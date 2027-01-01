@@ -23,7 +23,8 @@ class MusicRepository(context: Context) {
 
     private val appContext = context.applicationContext
     private val resolver: ContentResolver get() = appContext.contentResolver
-    private val artCache = LruCache<String, ImageBitmap>(32)
+    // 封面内存缓存放大一些：列表快速滚动时尽量命中缓存，避免反复解码缩略图造成掉帧
+    private val artCache = LruCache<String, ImageBitmap>(96)
 
     /**
      * 查询设备上所有可播放的音乐文件，按标题排序。

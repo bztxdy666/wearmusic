@@ -47,6 +47,10 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     /** 听歌统计（今日/本周/每首歌次数），由后台播放服务持续写入。 */
     val listenStats: StateFlow<ListenStats> = StatsStore.get(application).stats
 
+    /** 已缓存歌词的歌曲数量（歌词版本面板里显示、清空缓存后刷新）。 */
+    private val _lyricsCacheCount = MutableStateFlow(0)
+    val lyricsCacheCount: StateFlow<Int> = _lyricsCacheCount.asStateFlow()
+
     /** 媒体音量（STREAM_MUSIC）状态。 */
     private val _volume = MutableStateFlow(readVolume())
     val volume: StateFlow<VolumeUiState> = _volume.asStateFlow()
@@ -89,6 +93,14 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         connection.connect()
+        viewModelScope.launch {
+            val count = runCatching {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    lyricsRepository.cachedLyricsCount()
+                }
+            }.getOrDefault(0)
+            _lyricsCacheCount.value = count
+        }
         val filter = IntentFilter().apply {
             addAction(ACTION_VOLUME_CHANGED)
             addAction(ACTION_STREAM_MUTE_CHANGED)
@@ -225,6 +237,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
                 lyricsEnrichJob = viewModelScope.launch {
                     val merged = runCatching { lyricsRepository.addOnlineCandidates(song) }.getOrNull()
                         ?: return@launch
+                    refreshLyricsCacheCount()
                     val current = _lyricsState.value
                     if (connection.state.value.currentMediaId == mediaId &&
                         current is LyricsUiState.Loaded &&
@@ -238,6 +251,27 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             }
             // 记住已完成，避免回到歌词页时重复读取（用户仍可点「重新读取」）
             lyricsRequestKey = "$mediaId|false"
+            refreshLyricsCacheCount()
+        }
+    }
+
+    /** 重新统计已缓存的歌词数量（轻量 IO，读完回到主线程更新）。 */
+    private fun refreshLyricsCacheCount() {
+        viewModelScope.launch {
+            val count = runCatching {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    lyricsRepository.cachedLyricsCount()
+                }
+            }.getOrDefault(0)
+            _lyricsCacheCount.value = count
+        }
+    }
+
+    /** 清空全部歌词缓存（候选缓存 + 选定版本缓存）；当前正在显示的歌词不受影响。 */
+    fun clearLyricsCache() {
+        viewModelScope.launch {
+            runCatching { lyricsRepository.clearLyricsCache() }
+            _lyricsCacheCount.value = 0
         }
     }
 

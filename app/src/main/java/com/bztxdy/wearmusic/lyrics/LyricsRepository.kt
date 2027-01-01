@@ -46,6 +46,17 @@ class LyricsRepository(context: Context) {
 
     private val appContext = context.applicationContext
     private val choiceStore = appContext.getSharedPreferences("lyrics_choice", Context.MODE_PRIVATE)
+    private val cacheStore = LyricsCacheStore(appContext)
+
+    /** 已缓存歌词的歌曲数量（供版本面板显示「已缓存 N 首」）。 */
+    fun cachedLyricsCount(): Int = cacheStore.count()
+
+    /** 清空全部歌词缓存（候选缓存 + 选定版本缓存 + 记住的选择）。歌词偏移校正不受影响。 */
+    suspend fun clearLyricsCache() = withContext(Dispatchers.IO) {
+        cacheStore.clear()
+        choiceStore.edit().clear().apply()
+        candidatesBySong.clear()
+    }
 
     /** 当前进程内每首歌的候选版本列表（换版本时直接取，不再联网）。 */
     private val candidatesBySong = mutableMapOf<Long, List<LyricsCandidate>>()
@@ -149,49 +160,64 @@ class LyricsRepository(context: Context) {
             val embedded = readEmbedded(song)?.let {
                 LyricsCandidate(KEY_EMBEDDED, LyricsSource.EMBEDDED, "本地 · 音频内嵌歌词", it, score = 0)
             }
+            // 本地来源合集：匹配上的本地文件 > 音频内嵌歌词 > 未匹配的本地文件
+            val localAll = (matched + listOfNotNull(embedded) + others).distinctBy { it.key }
+            // 歌词缓存：上次在线识别拿到的这首歌的全部候选版本（离线可用）
+            val cached = cacheStore.load(song.id)
             // 「重新读取」= 重新走自动识别：清掉手动选过的版本标记
             if (forceRefresh) choiceStore.edit().remove(explicitKey(song)).apply()
 
             // 0) 用户明确在「版本」列表里点选过的版本：优先尊重（本地文件名不在了就作废）
-            if (!forceRefresh && choiceStore.getString(explicitKey(song), null) != null) {
-                readChosen(song)?.let { chosen ->
-                    val stillValid = !chosen.key.startsWith("local:") || matched.any { it.key == chosen.key }
-                    if (stillValid) {
-                        val list = (listOf(chosen) + matched + listOfNotNull(embedded) + others)
-                            .distinctBy { it.key }
+            if (!forceRefresh) {
+                val explicit = choiceStore.getString(explicitKey(song), null)
+                if (explicit != null) {
+                    val chosen = localAll.firstOrNull { it.key == explicit }
+                        ?: cached.firstOrNull { it.key == explicit }
+                        ?: readChosen(song)?.takeIf { it.key == explicit }
+                    if (chosen != null) {
+                        val list = (listOf(chosen) + localAll + cached).distinctBy { it.key }
                         candidatesBySong[song.id] = list
                         return@withContext LyricsLoadResult(chosen, list)
                     }
                     choiceStore.edit().remove(explicitKey(song)).apply()
                 }
             }
-            // 1) 自己匹配上的本地 .lrc 文件：永远默认本地，网络候选稍后由 addOnlineCandidates 补进版本列表
+            // 1) 自己匹配上的本地 .lrc 文件：永远默认本地，网络候选直接用缓存补进版本列表
             if (matched.isNotEmpty()) {
-                val list = (matched + listOfNotNull(embedded) + others).distinctBy { it.key }
+                val list = (localAll + cached).distinctBy { it.key }
                 candidatesBySong[song.id] = list
                 return@withContext LyricsLoadResult(matched.first(), list)
             }
-            // 2) 音频内嵌歌词（歌曲文件自带的歌词标签，同样属于本地歌词，优先于网络）
+            // 2) 音频内嵌歌词（歌曲文件自带的歌词标签，同样属于本地歌词，优先于网络和缓存）
             if (embedded != null) {
-                val list = (listOf(embedded) + others).distinctBy { it.key }
+                val list = (localAll + cached).distinctBy { it.key }
                 candidatesBySong[song.id] = list
                 return@withContext LyricsLoadResult(embedded, list)
             }
-            // 3) 没有本地歌词：离线先用上次缓存
-            if (!forceRefresh) {
-                readChosen(song)?.let { chosen ->
-                    val list = (listOf(chosen) + others).distinctBy { it.key }
-                    candidatesBySong[song.id] = list
-                    return@withContext LyricsLoadResult(chosen, list)
-                }
+            // 3) 没有本地歌词：先用歌词缓存（上次在线识别的全部版本，秒开、断网也能用、能切版本）
+            if (!forceRefresh && cached.isNotEmpty()) {
+                val savedKey = choiceStore.getString(choiceKey(song), null)
+                val selected = cached.firstOrNull { it.key == savedKey } ?: cached.first()
+                val list = (cached + others).distinctBy { it.key }
+                candidatesBySong[song.id] = list
+                return@withContext LyricsLoadResult(selected, list)
             }
-            // 4) 在线识别；已经有本地其他文件可看时，网络失败不影响显示
+            // 4) 在线识别（首次识别或点了「重新读取」）；网络失败时退回旧缓存
             val online = try {
                 fetchOnlineCandidates(song)
             } catch (e: IOException) {
+                if (cached.isNotEmpty()) {
+                    val savedKey = choiceStore.getString(choiceKey(song), null)
+                    val selected = cached.firstOrNull { it.key == savedKey } ?: cached.first()
+                    val list = (cached + others).distinctBy { it.key }
+                    candidatesBySong[song.id] = list
+                    return@withContext LyricsLoadResult(selected, list)
+                }
                 if (others.isEmpty()) throw e
                 emptyList()
             }
+            // 在线识别成功：把候选版本写入歌词缓存，下次不再依赖网络
+            if (online.isNotEmpty()) cacheStore.save(song.id, online)
             val list = (online + others).distinctBy { it.key }
             if (list.isEmpty()) return@withContext null
             candidatesBySong[song.id] = list
@@ -209,6 +235,8 @@ class LyricsRepository(context: Context) {
         val existing = candidatesBySong[song.id] ?: return@withContext null
         val online = runCatching { fetchOnlineCandidates(song) }.getOrNull() ?: return@withContext null
         if (online.isEmpty()) return@withContext null
+        // 在线候选拿到后立刻写入歌词缓存，下次离线也能在版本列表里看到
+        cacheStore.save(song.id, online)
         val merged = (existing + online).distinctBy { it.key }
         candidatesBySong[song.id] = merged
         merged
@@ -507,7 +535,7 @@ class LyricsRepository(context: Context) {
         const val LRCLIB_BASE = "https://lrclib.net"
         const val NETEASE_BASE = "https://music.163.com"
         const val KEY_EMBEDDED = "embedded"
-        const val USER_AGENT = "WearMusic/1.17.0 (https://github.com/bztxdy666/wearmusic)"
+        const val USER_AGENT = "WearMusic/1.18.0 (https://github.com/bztxdy666/wearmusic)"
         const val CONNECT_TIMEOUT_MS = 6_000
         const val READ_TIMEOUT_MS = 8_000
         const val MAX_VERSIONS = 6
