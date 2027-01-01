@@ -13,6 +13,8 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
+import com.bztxdy.wearmusic.data.LibraryStore
+import com.bztxdy.wearmusic.data.MusicRepository
 import com.bztxdy.wearmusic.stats.StatsStore
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
@@ -38,6 +40,10 @@ class PlaybackService : MediaSessionService() {
     private var statsLastTickAt = 0L
     private var statsTrackId: String? = null
     private var statsLastPositionMs = 0L
+
+    // 断点续播：记住最后一首歌和播放位置；服务被系统回收重启后恢复到该位置（暂停状态）
+    private val positionStore by lazy { PlaybackPositionStore(this) }
+    private var lastPositionSaveAt = 0L
     private val statsTicker = object : Runnable {
         override fun run() {
             val p = exoPlayer
@@ -64,6 +70,15 @@ class PlaybackService : MediaSessionService() {
                     if (delta > 0L) statsStore.addListening(mediaId, title, artist, delta)
                     statsLastTickAt = now
                     statsLastPositionMs = position
+                    // 播放中每 3 秒保存一次播放位置，进程被杀也能续播
+                    if (now - lastPositionSaveAt >= 3_000L) {
+                        lastPositionSaveAt = now
+                        positionStore.save(
+                            mediaId = mediaId,
+                            positionMs = position,
+                            durationMs = p.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L,
+                        )
+                    }
                 } else {
                     statsLastTickAt = 0L
                 }
@@ -79,6 +94,7 @@ class PlaybackService : MediaSessionService() {
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (!isPlaying) savePlaybackPosition()
             if (!isPlaying && sleepTimerMode == SleepTimer.MODE_END_OF_TRACK) {
                 val player = exoPlayer ?: return
                 val duration = player.duration
@@ -96,6 +112,47 @@ class PlaybackService : MediaSessionService() {
                 clearSleepTimerState()
             }
         }
+
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            // 忽略还没 prepare 的恢复阶段（避免把恢复出来的进度覆盖成 0）
+            if (mediaItem != null && exoPlayer?.playbackState != Player.STATE_IDLE) savePlaybackPosition()
+        }
+    }
+
+    /** 保存当前播放位置（断点续播用）。 */
+    private fun savePlaybackPosition() {
+        val p = exoPlayer ?: return
+        if (p.mediaItemCount == 0) return
+        val mediaId = p.currentMediaItem?.mediaId ?: return
+        val duration = p.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
+        positionStore.save(mediaId, p.currentPosition.coerceAtLeast(0L), duration)
+    }
+
+    /**
+     * 断点续播：服务重新创建时（进程被系统回收后重新打开应用/媒体面板）恢复上次的歌曲队列和播放位置，
+     * 恢复为暂停状态，等用户点播放继续。
+     */
+    private fun restoreLastPlayback() {
+        val saved = positionStore.load() ?: return
+        val appContext = applicationContext
+        Thread {
+            val songs = runCatching {
+                kotlinx.coroutines.runBlocking { MusicRepository(appContext).loadSongs() }
+            }.getOrDefault(emptyList())
+            if (songs.isEmpty()) return@Thread
+            val hidden = LibraryStore.get(appContext).hidden.value
+            val queue = songs.filter { it.mediaId !in hidden }
+            val index = queue.indexOfFirst { it.mediaId == saved.mediaId }
+            if (index < 0) return@Thread
+            val resumeMs = PlaybackPositionStore.resumePositionMs(saved.positionMs, saved.durationMs)
+            mainHandler.post {
+                val p = exoPlayer ?: return@post
+                // 已有播放内容（例如控制器已经发过播放指令）就不覆盖
+                if (p.mediaItemCount > 0) return@post
+                p.setMediaItems(queue.map { it.toMediaItem() }, index, resumeMs)
+                p.prepare()
+            }
+        }.start()
     }
 
     override fun onCreate() {
@@ -120,12 +177,14 @@ class PlaybackService : MediaSessionService() {
             .build()
         publishSleepTimerState()
         mainHandler.post(statsTicker)
+        restoreLastPlayback()
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? =
         mediaSession
 
     override fun onDestroy() {
+        savePlaybackPosition()
         mainHandler.removeCallbacksAndMessages(null)
         mainHandler.removeCallbacks(statsTicker)
         exoPlayer?.removeListener(playerListener)

@@ -49,30 +49,40 @@ import androidx.compose.ui.unit.dp
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.Text
+import com.bztxdy.wearmusic.data.SearchField
 import com.bztxdy.wearmusic.data.Song
 import com.bztxdy.wearmusic.data.SongSearch
 import com.bztxdy.wearmusic.playback.PlayerUiState
 import com.bztxdy.wearmusic.ui.components.CircleIconButton
+import com.bztxdy.wearmusic.ui.components.PillButton
 import com.bztxdy.wearmusic.ui.theme.Muted
+import com.bztxdy.wearmusic.ui.theme.OnPrimary
 import com.bztxdy.wearmusic.ui.theme.Panel
 import com.bztxdy.wearmusic.ui.theme.PanelHigh
 import com.bztxdy.wearmusic.ui.theme.Primary
 
 /**
- * 搜索本地歌曲：顶部输入框（自动弹出键盘），下方按歌名 / 歌手 / 专辑 / 文件名实时过滤，
- * 多个关键词用空格分开（都要命中）。点结果直接播放并进入播放页。
+ * 搜索本地歌曲：
+ * - 顶部输入框（自动弹出键盘），按歌名 / 歌手 / 专辑 / 文件名实时过滤，支持拼音首字母（zjl → 周杰伦）
+ * - 搜索范围切换：全部 / 歌名 / 歌手 / 专辑
+ * - 输入框为空时显示最近搜索（点一下直接搜）；点结果直接播放并进入播放页
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun SearchScreen(
     songs: List<Song>,
     playerState: PlayerUiState,
+    favorites: Set<String>,
+    recentSearches: List<String>,
+    onAddRecentSearch: (String) -> Unit,
+    onClearRecentSearches: () -> Unit,
     onBack: () -> Unit,
     onSongClick: (Song) -> Unit,
     loadAlbumArt: suspend (Long, Int) -> ImageBitmap?,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
-    val results = remember(songs, query) { SongSearch.filter(songs, query) }
+    var field by remember { mutableStateOf(SearchField.ALL) }
+    val results = remember(songs, query, field) { SongSearch.filter(songs, query, field) }
     val focusRequester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
 
@@ -122,7 +132,7 @@ fun SearchScreen(
                 Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                     if (query.isEmpty()) {
                         Text(
-                            text = "歌名 / 歌手",
+                            text = "歌名 / 歌手 / 拼音",
                             style = MaterialTheme.typography.labelSmall,
                             color = Muted,
                             maxLines = 1,
@@ -135,7 +145,10 @@ fun SearchScreen(
                         textStyle = MaterialTheme.typography.labelMedium.copy(color = Color.White),
                         cursorBrush = SolidColor(Primary),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
+                        keyboardActions = KeyboardActions(onSearch = {
+                            if (query.isNotBlank()) onAddRecentSearch(query)
+                            keyboard?.hide()
+                        }),
                         modifier = Modifier
                             .fillMaxWidth()
                             .focusRequester(focusRequester),
@@ -156,11 +169,33 @@ fun SearchScreen(
             }
         }
 
+        // 搜索范围：全部 / 歌名 / 歌手 / 专辑
+        Spacer(Modifier.height(4.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            for (f in SearchField.entries) {
+                if (f != SearchField.ALL) Spacer(Modifier.width(3.dp))
+                PillButton(
+                    text = f.label,
+                    onClick = { field = f },
+                    containerColor = if (field == f) Primary else Panel,
+                    contentColor = if (field == f) OnPrimary else Primary,
+                    horizontalPadding = 7.dp,
+                    verticalPadding = 3.dp,
+                )
+            }
+        }
+
         Spacer(Modifier.height(4.dp))
         Text(
             text = when {
                 songs.isEmpty() -> "手表上还没有音乐"
-                query.isBlank() -> "共 ${songs.size} 首 · 输入关键词搜索"
+                query.isBlank() -> "共 ${songs.size} 首 · 支持拼音首字母搜索"
                 results.isEmpty() -> "没有匹配「${query.trim()}」的歌曲"
                 else -> "找到 ${results.size} 首"
             },
@@ -169,13 +204,52 @@ fun SearchScreen(
             textAlign = TextAlign.Center,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp),
+                .padding(horizontal = 12.dp),
         )
 
-        if (results.isEmpty()) {
-            Spacer(Modifier.height(18.dp))
+        if (query.isBlank() && recentSearches.isNotEmpty()) {
+            // 最近搜索：最多显示 3 个，点一下直接填入搜索
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                for (item in recentSearches.take(3)) {
+                    if (item != recentSearches.first()) Spacer(Modifier.width(4.dp))
+                    PillButton(
+                        text = item,
+                        onClick = {
+                            query = item
+                            onAddRecentSearch(item)
+                        },
+                        containerColor = PanelHigh,
+                        contentColor = Primary,
+                        horizontalPadding = 8.dp,
+                        verticalPadding = 3.dp,
+                    )
+                }
+            }
             Text(
-                text = if (songs.isEmpty()) "" else "换个关键词试试，比如只搜歌名的一部分",
+                text = "清空最近搜索",
+                style = MaterialTheme.typography.labelSmall,
+                color = Muted,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .clickable(role = Role.Button, onClick = onClearRecentSearches)
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
+            )
+        }
+
+        if (results.isEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = when {
+                    songs.isEmpty() -> ""
+                    query.isNotBlank() -> "换个关键词试试；支持拼音首字母，如 zjl 搜周杰伦、qt 搜晴天"
+                    else -> ""
+                },
                 style = MaterialTheme.typography.labelSmall,
                 color = Muted,
                 textAlign = TextAlign.Center,
@@ -195,10 +269,12 @@ fun SearchScreen(
                         isCurrent = song.mediaId == playerState.currentMediaId,
                         isPlaying = playerState.isPlaying,
                         onClick = {
+                            if (query.isNotBlank()) onAddRecentSearch(query)
                             keyboard?.hide()
                             onSongClick(song)
                         },
                         loadAlbumArt = loadAlbumArt,
+                        isFavorite = song.mediaId in favorites,
                     )
                 }
                 item(key = "search-bottom-space") {

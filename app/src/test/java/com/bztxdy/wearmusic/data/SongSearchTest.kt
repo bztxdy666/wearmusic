@@ -62,4 +62,30 @@ class SongSearchTest {
         assertTrue(SongSearch.tokens("  a  b ") == listOf("a", "b"))
         assertTrue(SongSearch.tokens("  ").isEmpty())
     }
+    @Test fun pinyinInitialsMatch() {
+        assertTrue(m("zjl"))
+        assertTrue(m("ZJL"))
+        assertTrue(m("qt"))
+        assertTrue(m("zj"))
+        // 首字母子序列（zl → zjl）也命中
+        assertTrue(m("zl"))
+        assertFalse(m("abc"))
+    }
+
+    @Test fun searchFieldLimitsScope() {
+        assertTrue(SongSearch.matches("晴天", "周杰伦", "叶惠美", "晴天.flac", "周杰伦", SearchField.ARTIST))
+        assertFalse(SongSearch.matches("晴天", "周杰伦", "叶惠美", "晴天.flac", "周杰伦", SearchField.TITLE))
+        assertTrue(SongSearch.matches("晴天", "周杰伦", "叶惠美", "晴天.flac", "叶惠美", SearchField.ALBUM))
+        assertFalse(SongSearch.matches("晴天", "周杰伦", "叶惠美", "晴天.flac", "叶惠美", SearchField.ARTIST))
+        // 范围限定下拼音首字母也只看对应字段
+        assertTrue(SongSearch.matches("晴天", "周杰伦", "叶惠美", "晴天.flac", "zjl", SearchField.ARTIST))
+        assertFalse(SongSearch.matches("晴天", "周杰伦", "叶惠美", "晴天.flac", "zjl", SearchField.TITLE))
+    }
+
+    @Test fun initialsOfCombinesFields() {
+        val ini = SongSearch.initialsOf("晴天", "周杰伦", "叶惠美", "晴天.flac")
+        assertTrue(ini.contains("qt"))
+        assertTrue(ini.contains("zjl"))
+        assertTrue(ini.contains("yhm"))
+    }
 }

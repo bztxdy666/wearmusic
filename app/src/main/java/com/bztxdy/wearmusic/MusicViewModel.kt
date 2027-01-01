@@ -10,6 +10,7 @@ import android.net.Uri
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.bztxdy.wearmusic.data.LibraryStore
 import com.bztxdy.wearmusic.data.MusicRepository
 import com.bztxdy.wearmusic.data.Song
 import com.bztxdy.wearmusic.lyrics.LyricsOffsetStore
@@ -26,16 +27,22 @@ import com.bztxdy.wearmusic.stats.ListenStats
 import com.bztxdy.wearmusic.stats.StatsStore
 import com.bztxdy.wearmusic.data.LyricsSource
 import com.bztxdy.wearmusic.data.LyricsVersion
+import com.bztxdy.wearmusic.transfer.TransferState
+import com.bztxdy.wearmusic.transfer.WirelessTransferServer
 import com.bztxdy.wearmusic.ui.LyricsUiState
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository = MusicRepository(application)
+    private val libraryStore = LibraryStore.get(application)
     private val lyricsRepository = LyricsRepository(application)
     private val lyricsOffsetStore = LyricsOffsetStore(application)
     private val connection = PlayerConnection(application)
@@ -46,6 +53,19 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     /** 听歌统计（今日/本周/每首歌次数），由后台播放服务持续写入。 */
     val listenStats: StateFlow<ListenStats> = StatsStore.get(application).stats
+
+    /** 收藏歌曲（mediaId 集合）。 */
+    val favorites: StateFlow<Set<String>> = libraryStore.favorites
+
+    /** 从列表移除（隐藏）的歌曲（mediaId 集合）。 */
+    val hidden: StateFlow<Set<String>> = libraryStore.hidden
+
+    /** 最近搜索记录（最新在前）。 */
+    val recentSearches: StateFlow<List<String>> = libraryStore.recentSearches
+
+    /** 无线传歌（局域网网页上传）服务状态。 */
+    private val transferServer = WirelessTransferServer(application) { refresh() }
+    val transferState: StateFlow<TransferState> = transferServer.state
 
     /** 已缓存歌词的歌曲数量（歌词版本面板里显示、清空缓存后刷新）。 */
     private val _lyricsCacheCount = MutableStateFlow(0)
@@ -80,8 +100,13 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private var lyricsVersionKey: String = ""
     private var lyricsEnrichJob: Job? = null
 
-    private val _songs = MutableStateFlow<List<Song>>(emptyList())
-    val songs: StateFlow<List<Song>> = _songs.asStateFlow()
+    /** 扫描到的全部歌曲（含已从列表移除的，用于「恢复已移除的 N 首」）。 */
+    private val _allSongs = MutableStateFlow<List<Song>>(emptyList())
+
+    /** 界面上展示 / 作为播放队列的歌曲：全部歌曲去掉用户从列表移除的。 */
+    val songs: StateFlow<List<Song>> = combine(_allSongs, libraryStore.hidden) { list, hidden ->
+        if (hidden.isEmpty()) list else list.filter { it.mediaId !in hidden }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     private val _loading = MutableStateFlow(false)
     val loading: StateFlow<Boolean> = _loading.asStateFlow()
@@ -115,7 +140,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             _loading.value = true
             runCatching { repository.loadSongs() }
                 .onSuccess {
-                    _songs.value = it
+                    _allSongs.value = it
                     _error.value = null
                 }
                 .onFailure {
@@ -127,11 +152,37 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     /** 以当前列表为播放队列，从 [song] 开始播放。 */
     fun play(song: Song) {
-        val list = _songs.value
+        val list = songs.value
         if (list.isEmpty()) return
         val index = list.indexOfFirst { it.id == song.id }.coerceAtLeast(0)
         connection.play(list, index)
     }
+
+    // ---------------- 收藏 / 从列表移除 / 最近搜索 ----------------
+
+    fun toggleFavorite(mediaId: String) {
+        libraryStore.toggleFavorite(mediaId)
+    }
+
+    /** 把歌曲从列表移除（只是隐藏，不删除文件）。 */
+    fun removeSongFromList(song: Song) {
+        libraryStore.hideSong(song.mediaId)
+    }
+
+    /** 恢复所有已移除的歌曲。 */
+    fun restoreHiddenSongs() = libraryStore.restoreHidden()
+
+    fun addRecentSearch(query: String) = libraryStore.addRecentSearch(query)
+
+    fun clearRecentSearches() = libraryStore.clearRecentSearches()
+
+    // ---------------- 无线传歌 ----------------
+
+    fun startTransferServer() = transferServer.start(viewModelScope)
+
+    fun stopTransferServer() = transferServer.stop()
+
+    fun restartTransferServer() = transferServer.restart(viewModelScope)
 
     fun togglePlayPause() = connection.togglePlayPause()
 
@@ -340,7 +391,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun currentSong(st: PlayerUiState, mediaId: String): Song? {
-        _songs.value.firstOrNull { it.mediaId == mediaId }?.let { return it }
+        songs.value.firstOrNull { it.mediaId == mediaId }?.let { return it }
         if (st.title.isBlank()) return null
         // 列表尚未就绪时用播放器元数据兜底
         return Song(
@@ -356,6 +407,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
+        runCatching { transferServer.stop() }
         runCatching { getApplication<Application>().unregisterReceiver(volumeReceiver) }
         connection.release()
         super.onCleared()

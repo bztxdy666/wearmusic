@@ -36,7 +36,7 @@ import com.bztxdy.wearmusic.ui.components.ExpressiveBackground
 import com.bztxdy.wearmusic.ui.theme.Ink
 
 // 顺序决定过渡动画方向：ordinal 变大 = 前进（从右滑入），变小 = 返回（向右滑出）
-private enum class Screen { LIST, SEARCH, STATS, PLAYER, LYRICS }
+private enum class Screen { LIST, SEARCH, STATS, TRANSFER, PLAYER, LYRICS }
 
 /**
  * 应用根界面：权限门禁 + 列表页 / 播放页切换。
@@ -88,6 +88,10 @@ fun MusicApp(viewModel: MusicViewModel) {
     val customSleepMinutes by viewModel.customSleepMinutes.collectAsStateWithLifecycle()
     val listenStats by viewModel.listenStats.collectAsStateWithLifecycle()
     val lyricsCacheCount by viewModel.lyricsCacheCount.collectAsStateWithLifecycle()
+    val favorites by viewModel.favorites.collectAsStateWithLifecycle()
+    val hidden by viewModel.hidden.collectAsStateWithLifecycle()
+    val recentSearches by viewModel.recentSearches.collectAsStateWithLifecycle()
+    val transferState by viewModel.transferState.collectAsStateWithLifecycle()
 
     var screen by rememberSaveable { mutableStateOf(Screen.LIST) }
 
@@ -167,6 +171,10 @@ fun MusicApp(viewModel: MusicViewModel) {
                                 ?: songs.firstOrNull { it.mediaId == playerState.currentMediaId }?.albumId
                                 ?: 0L,
                             volume = volume,
+                            isFavorite = playerState.currentMediaId?.let { it in favorites } == true,
+                            onToggleFavorite = {
+                                playerState.currentMediaId?.let(viewModel::toggleFavorite)
+                            },
                             onBack = { screen = Screen.LIST },
                             onTogglePlay = viewModel::togglePlayPause,
                             onPrevious = viewModel::previous,
@@ -192,10 +200,24 @@ fun MusicApp(viewModel: MusicViewModel) {
                         StatsScreen(stats = listenStats, onBack = { screen = Screen.LIST })
                     }
 
+                    Screen.TRANSFER -> {
+                        TransferScreen(
+                            state = transferState,
+                            onBack = { screen = Screen.LIST },
+                            onStart = viewModel::startTransferServer,
+                            onStop = viewModel::stopTransferServer,
+                            onRestart = viewModel::restartTransferServer,
+                        )
+                    }
+
                     Screen.SEARCH -> {
                         SearchScreen(
                             songs = songs,
                             playerState = playerState,
+                            favorites = favorites,
+                            recentSearches = recentSearches,
+                            onAddRecentSearch = viewModel::addRecentSearch,
+                            onClearRecentSearches = viewModel::clearRecentSearches,
                             onBack = { screen = Screen.LIST },
                             onSongClick = { song ->
                                 viewModel.play(song)
@@ -211,6 +233,8 @@ fun MusicApp(viewModel: MusicViewModel) {
                             loading = loading,
                             error = error,
                             playerState = playerState,
+                            favorites = favorites,
+                            hiddenCount = hidden.size,
                             onSongClick = { song ->
                                 viewModel.play(song)
                                 screen = Screen.PLAYER
@@ -219,6 +243,9 @@ fun MusicApp(viewModel: MusicViewModel) {
                             onOpenPlayer = { screen = Screen.PLAYER },
                             onOpenStats = { screen = Screen.STATS },
                             onOpenSearch = { screen = Screen.SEARCH },
+                            onOpenTransfer = { screen = Screen.TRANSFER },
+                            onRemoveSong = viewModel::removeSongFromList,
+                            onRestoreHidden = viewModel::restoreHiddenSongs,
                             onExit = { (context as? android.app.Activity)?.finish() },
                             loadAlbumArt = viewModel::albumArt,
                         )
