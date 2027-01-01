@@ -13,6 +13,7 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
+import com.bztxdy.wearmusic.stats.StatsStore
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 
@@ -31,6 +32,45 @@ class PlaybackService : MediaSessionService() {
 
     private var sleepTimerMode = SleepTimer.MODE_OFF
     private var sleepTimerEndAtElapsed = 0L
+
+    // 听歌统计：每 500ms 累计一次正在播放的时长；切歌/循环重播时播放次数 +1
+    private val statsStore by lazy { StatsStore.get(this) }
+    private var statsLastTickAt = 0L
+    private var statsTrackId: String? = null
+    private var statsLastPositionMs = 0L
+    private val statsTicker = object : Runnable {
+        override fun run() {
+            val p = exoPlayer
+            if (p != null) {
+                val now = SystemClock.elapsedRealtime()
+                val mediaId = p.currentMediaItem?.mediaId
+                val playing = p.isPlaying
+                val position = p.currentPosition.coerceAtLeast(0L)
+                if (playing && mediaId != null) {
+                    val meta = p.currentMediaItem?.mediaMetadata
+                    val title = meta?.title?.toString().orEmpty()
+                    val artist = meta?.artist?.toString().orEmpty()
+                    val sameTrack = statsTrackId == mediaId
+                    val restarted = sameTrack && statsLastPositionMs > 3_000L && position < 1_000L
+                    if (!sameTrack || restarted) {
+                        statsTrackId = mediaId
+                        statsStore.recordPlayStart(mediaId, title, artist)
+                    }
+                    val delta = if (statsLastTickAt > 0L) {
+                        (now - statsLastTickAt).coerceIn(0L, 1_500L)
+                    } else {
+                        0L
+                    }
+                    if (delta > 0L) statsStore.addListening(mediaId, title, artist, delta)
+                    statsLastTickAt = now
+                    statsLastPositionMs = position
+                } else {
+                    statsLastTickAt = 0L
+                }
+            }
+            mainHandler.postDelayed(this, 500L)
+        }
+    }
 
     private val sleepExpireRunnable = Runnable {
         exoPlayer?.pause()
@@ -79,6 +119,7 @@ class PlaybackService : MediaSessionService() {
             .setCallback(SessionCallback())
             .build()
         publishSleepTimerState()
+        mainHandler.post(statsTicker)
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? =
@@ -86,6 +127,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         mainHandler.removeCallbacksAndMessages(null)
+        mainHandler.removeCallbacks(statsTicker)
         exoPlayer?.removeListener(playerListener)
         mediaSession?.run {
             player.release()

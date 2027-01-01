@@ -11,7 +11,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -91,7 +90,7 @@ import kotlinx.coroutines.delay
 
 /**
  * 播放页：一屏紧凑布局不翻页（封面+环形进度 / 歌名歌手 / 进度条可拖动 / 主控制 / 随机·快退快进·循环），
- * 音量与定时按钮在封面两侧；右滑进入歌词页，下滑返回列表。
+ * 音量与定时按钮在封面两侧；左滑进入歌词页（右滑返回用系统默认手势）。
  */
 @Composable
 fun PlayerScreen(
@@ -119,7 +118,6 @@ fun PlayerScreen(
 ) {
     var dragFraction by remember { mutableStateOf<Float?>(null) }
     val currentOnSeek by rememberUpdatedState(onSeek)
-    val currentOnBack by rememberUpdatedState(onBack)
     val currentOnOpenLyrics by rememberUpdatedState(onOpenLyrics)
 
     var showVolumePanel by remember { mutableStateOf(false) }
@@ -142,7 +140,7 @@ fun PlayerScreen(
     }
 
     // 一屏放完不滚动：封面+音量/定时 → 歌名歌手 → 进度 → 主控制 → 随机/快退快进/循环
-    // 手势：右滑 = 歌词页；下滑 = 返回列表
+    // 手势：左滑 = 进入歌词页（右滑返回交给手表系统默认手势，不再自定义下滑返回）
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -152,22 +150,9 @@ fun PlayerScreen(
                 detectHorizontalDragGestures(
                     onDragStart = { totalDx = 0f },
                     onDragCancel = { totalDx = 0f },
-                    onDragEnd = { if (totalDx > swipeThresholdPx) currentOnOpenLyrics() },
+                    onDragEnd = { if (totalDx < -swipeThresholdPx) currentOnOpenLyrics() },
                     onHorizontalDrag = { change, dragAmount ->
                         totalDx += dragAmount
-                        change.consume()
-                    },
-                )
-            }
-            .pointerInput(overlayOpen) {
-                if (overlayOpen) return@pointerInput
-                var totalDy = 0f
-                detectVerticalDragGestures(
-                    onDragStart = { totalDy = 0f },
-                    onDragCancel = { totalDy = 0f },
-                    onDragEnd = { if (totalDy > swipeThresholdPx) currentOnBack() },
-                    onVerticalDrag = { change, dragAmount ->
-                        totalDy += dragAmount
                         change.consume()
                     },
                 )

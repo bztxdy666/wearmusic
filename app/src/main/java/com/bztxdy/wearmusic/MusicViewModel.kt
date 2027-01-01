@@ -22,6 +22,8 @@ import com.bztxdy.wearmusic.playback.SleepTimer
 import com.bztxdy.wearmusic.playback.SleepTimerStore
 import com.bztxdy.wearmusic.playback.VolumeMath
 import com.bztxdy.wearmusic.playback.VolumeUiState
+import com.bztxdy.wearmusic.stats.ListenStats
+import com.bztxdy.wearmusic.stats.StatsStore
 import com.bztxdy.wearmusic.data.LyricsSource
 import com.bztxdy.wearmusic.data.LyricsVersion
 import com.bztxdy.wearmusic.ui.LyricsUiState
@@ -41,6 +43,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private val audioManager = application.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
     val playerState: StateFlow<PlayerUiState> = connection.state
+
+    /** 听歌统计（今日/本周/每首歌次数），由后台播放服务持续写入。 */
+    val listenStats: StateFlow<ListenStats> = StatsStore.get(application).stats
 
     /** 媒体音量（STREAM_MUSIC）状态。 */
     private val _volume = MutableStateFlow(readVolume())

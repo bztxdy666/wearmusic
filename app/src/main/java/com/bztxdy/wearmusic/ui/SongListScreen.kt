@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Pause
@@ -37,11 +38,13 @@ import androidx.wear.compose.material3.Text
 import com.bztxdy.wearmusic.data.Song
 import com.bztxdy.wearmusic.playback.PlayerUiState
 import com.bztxdy.wearmusic.ui.components.AlbumArt
+import com.bztxdy.wearmusic.ui.components.CircleIconButton
 import com.bztxdy.wearmusic.ui.components.PillButton
 import com.bztxdy.wearmusic.ui.theme.Primary
 import com.bztxdy.wearmusic.ui.theme.Muted
 import com.bztxdy.wearmusic.ui.theme.OnPrimary
 import com.bztxdy.wearmusic.ui.theme.Panel
+import com.bztxdy.wearmusic.ui.theme.PanelHigh
 
 /**
  * 首页：本地歌曲列表 + 正在播放条 + 空状态引导。
@@ -55,6 +58,7 @@ fun SongListScreen(
     onSongClick: (Song) -> Unit,
     onRefresh: () -> Unit,
     onOpenPlayer: () -> Unit,
+    onOpenStats: () -> Unit,
     loadAlbumArt: suspend (Long, Int) -> ImageBitmap?,
 ) {
     val listState = rememberScalingLazyListState()
@@ -67,24 +71,35 @@ fun SongListScreen(
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             item(key = "header") {
-                Column(
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = "本地音乐",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = Color.White,
-                    )
-                    Text(
-                        text = when {
-                            loading && songs.isEmpty() -> "正在扫描…"
-                            songs.isNotEmpty() -> "共 ${songs.size} 首 · 点按播放"
-                            else -> "手表上还没有音乐"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Muted,
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "本地音乐",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Color.White,
+                        )
+                        Text(
+                            text = when {
+                                loading && songs.isEmpty() -> "正在扫描…"
+                                songs.isNotEmpty() -> "共 ${songs.size} 首 · 点按播放"
+                                else -> "手表上还没有音乐"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Muted,
+                        )
+                    }
+                    CircleIconButton(
+                        imageVector = Icons.Rounded.BarChart,
+                        contentDescription = "听歌统计",
+                        onClick = onOpenStats,
+                        size = 32.dp,
+                        containerColor = PanelHigh,
+                        contentColor = Primary,
                     )
                 }
             }
